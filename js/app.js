@@ -462,6 +462,10 @@
     next.templateId = prev.templateId;
     state.workflow = next;
     state.yamlDirty = false;
+    /* 매니페스트가 바뀌면 이전 실행 표시는 의미가 없다 — 단계 상태를 비운다 */
+    state.run.stepStates = {};
+    state.run.outputs = {};
+    state.run.status = 'idle';
     showYamlError([], res.warnings);
     saveWorkflow();
     renderAll();
