@@ -1,0 +1,27 @@
+{
+  "errors": [
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "phase": "llm-error-test"
+    }
+  ],
+  "warnings": [],
+  "logs": [
+    {
+      "type": "info",
+      "text": "%cRELAY AX STUDIO color:#C9F24F;font-weight:700 — 스마트 엔진 대기 중 · 커넥터 12종",
+      "phase": "main"
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "phase": "llm-error-test"
+    },
+    {
+      "type": "info",
+      "text": "%cRELAY AX STUDIO color:#C9F24F;font-weight:700 — 스마트 엔진 대기 중 · 커넥터 12종",
+      "phase": "main"
+    }
+  ]
+}

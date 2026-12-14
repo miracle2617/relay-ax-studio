@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src *; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta name="description" content="RELAY AX STUDIO — 자연어 한 줄로 결정론적 업무 워크플로우를 만들고, 승인 게이트를 거쳐 Excel·Word·PowerPoint 문서까지 산출하는 올인원 업무 자동화 워크스페이스.">
+<meta name="theme-color" content="#0A0C0E">
+<title>RELAY AX STUDIO · 업무 자동화 워크스페이스</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 3v4h4M9 12h6M9 16h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-ai" viewBox="0 0 24 24"><path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M18 16l.9 2.4L21 19l-2.1.6L18 22l-.9-2.4L15 19l2.1-.6z" fill="currentColor"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+  <symbol id="i-gate" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 12.2l2.2 2.2L15.5 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V4M4 20h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><rect x="7" y="12" width="3" height="5" fill="currentColor"/><rect x="12" y="8" width="3" height="9" fill="currentColor"/><rect x="17" y="14" width="3" height="3" fill="currentColor"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.6 7l8.4 6 8.4-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 9h8M8 12.5h8M8 16h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-api" viewBox="0 0 24 24"><path d="M4 8h6M14 8h6M4 16h6M14 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="16" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4 8l8 4 8-4M12 12v8" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="i-seal" viewBox="0 0 24 24"><circle cx="12" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.5 15L7 22l5-2.4L17 22l-1.5-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-compare" viewBox="0 0 24 24"><path d="M5 5v14M19 5v14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8 9h8M8 15h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-report" viewBox="0 0 24 24"><path d="M6 3h9l3 3v15H6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 11h6M9 14.5h6M9 18h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.3-3.4-1.3-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7 1 .7 2v3c0 .3.2.6.7.5A10 10 0 0 0 12 2z" fill="currentColor"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v11M8 10.5l4 4 4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12h9M18 12v3M15.5 12v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4M12 17.2v.1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 12.5l2.8 2.8L16.5 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10-10-4-4L4 16z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 6l4 4" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="26" height="26">
+        <rect x="1" y="1" width="30" height="30" rx="8" fill="none" stroke="currentColor" stroke-opacity=".28"/>
+        <path d="M9 22V10h6.2a3.6 3.6 0 0 1 0 7.2H12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M13.4 17.2L21 22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+        <circle cx="22.5" cy="10.5" r="2" fill="currentColor"/>
+      </svg>
+    </span>
+    <span class="brand-text">
+      <strong>RELAY AX</strong>
+      <em>STUDIO</em>
+    </span>
+    <span class="pill pill-ghost">결정론 워크플로우</span>
+  </div>
+  <div class="topbar-actions">
+    <button class="chip" data-act="open-engine" id="engineChip" title="실행 엔진 설정">
+      <span class="dot" id="engineDot"></span>
+      <span id="engineLabel">스마트 엔진</span>
+    </button>
+    <button class="icon-btn" data-act="toggle-theme" aria-label="테마 전환" title="테마 전환">
+      <svg class="ico" id="themeIcon"><use href="#i-moon"></use></svg>
+    </button>
+    <a class="icon-btn" href="https://github.com/miracle2617/relay-ax-studio" target="_blank" rel="noopener" aria-label="GitHub 저장소" title="GitHub 저장소">
+      <svg class="ico"><use href="#i-github"></use></svg>
+    </a>
+  </div>
+</header>
+
+<main id="main" class="shell">
+  <!-- 좌: 지시 · 템플릿 · 첨부 · 권한 -->
+  <aside class="col col-left" data-pane="left">
+    <section class="panel panel-prompt">
+      <div class="panel-head">
+        <span class="kicker">업무 지시</span>
+        <span class="micro">Ctrl + Enter</span>
+      </div>
+      <textarea id="prompt" class="prompt-input" rows="4" spellcheck="false"
+        placeholder="예) 첨부한 이번 주 매출 파일을 집계해서 슬랙 #영업-일일보고에 보고하고, 보고서 PPT와 Excel을 만들어줘"></textarea>
+      <div class="prompt-foot">
+        <button class="btn btn-primary" data-act="compose">
+          <svg class="ico"><use href="#i-ai"></use></svg>워크플로우 생성
+        </button>
+        <button class="btn btn-ghost" data-act="sample-prompt">예시</button>
+      </div>
+      <p class="micro prompt-note" id="promptNote">지시문은 워크플로우 매니페스트(relay.yaml)의 입력이 됩니다.</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <span class="kicker">업무 템플릿</span>
+        <span class="count" id="tplCount">8</span>
+      </div>
+      <div class="tpl-grid" id="templates"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <span class="kicker">첨부</span>
+        <button class="link" data-act="sample-data">예시 데이터</button>
+      </div>
+      <label class="drop" id="dropzone">
+        <input type="file" id="fileInput" multiple accept=".csv,.tsv,.txt,.md,.json" hidden>
+        <svg class="ico drop-ico"><use href="#i-doc"></use></svg>
+        <span><strong>파일을 끌어다 놓기</strong> 또는 눌러서 선택</span>
+        <em>.csv · .tsv · .txt · .md · .json</em>
+      </label>
+      <ul class="files" id="files"></ul>
+    </section>
+
+    <section class="panel panel-perm">
+      <div class="panel-head">
+        <span class="kicker">실행 권한</span>
+        <span class="pill" id="permPill">먼저 묻기</span>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="실행 권한">
+        <button class="seg-btn is-on" data-act="perm" data-v="ask" role="radio" aria-checked="true">먼저 묻기</button>
+        <button class="seg-btn" data-act="perm" data-v="auto" role="radio" aria-checked="false">확인 없이 실행</button>
+      </div>
+      <p class="micro" id="permDesc">메일 발송·메신저 전송·POST/DELETE 호출 전에 승인 카드가 뜹니다. 답이 없으면 실행되지 않습니다.</p>
+    </section>
+  </aside>
+
+  <!-- 중앙: 워크플로우 · 매니페스트 · 실행 로그 -->
+  <section class="col col-center" data-pane="center">
+    <div class="col-head">
+      <div class="tabs" role="tablist">
+        <button class="tab is-on" data-act="tab" data-v="flow" role="tab">워크플로우<span class="tab-count" id="tabFlowCount">5</span></button>
+        <button class="tab" data-act="tab" data-v="yaml" role="tab">relay.yaml</button>
+        <button class="tab" data-act="tab" data-v="log" role="tab">실행 로그<span class="tab-count" id="tabLogCount">0</span></button>
+      </div>
+      <div class="wf-meta" id="wfMeta"></div>
+    </div>
+
+    <div class="col-body">
+      <div class="view" id="view-flow">
+        <div class="flow" id="flow"></div>
+      </div>
+
+      <div class="view is-hidden" id="view-yaml">
+        <div class="yaml-head">
+          <div>
+            <strong>relay.yaml</strong>
+            <p class="micro">이 파일이 워크플로우의 정본입니다. 고친 뒤 <b>적용</b>을 누르면 노드가 함께 바뀝니다.</p>
+          </div>
+          <div class="yaml-actions">
+            <button class="btn btn-ghost btn-sm" data-act="yaml-reset">되돌리기</button>
+            <button class="btn btn-primary btn-sm" data-act="yaml-apply">적용</button>
+          </div>
+        </div>
+        <textarea id="yamlEditor" class="yaml-editor" spellcheck="false" aria-label="relay.yaml 편집기"></textarea>
+        <div class="yaml-error is-hidden" id="yamlError"></div>
+      </div>
+
+      <div class="view is-hidden" id="view-log">
+        <div class="log-head">
+          <span class="micro">실행 기록은 승인·거절·응답 상태까지 남깁니다.</span>
+          <button class="link" data-act="clear-log">비우기</button>
+        </div>
+        <ol class="log" id="log"></ol>
+      </div>
+    </div>
+
+    <div class="run-bar">
+      <div class="run-status" id="runStatus">
+        <span class="dot dot-idle"></span><span id="runStatusText">대기 중 · 실행하면 단계별로 진행합니다</span>
+      </div>
+      <div class="run-actions">
+        <button class="btn btn-ghost btn-sm" data-act="reset-run" title="실행 기록 초기화">
+          <svg class="ico"><use href="#i-refresh"></use></svg>
+        </button>
+        <button class="btn btn-primary" id="runBtn" data-act="run">
+          <svg class="ico"><use href="#i-play"></use></svg><span>실행</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 우: 문서 · 커넥터 -->
+  <aside class="col col-right" data-pane="right">
+    <div class="col-head">
+      <div class="tabs" role="tablist">
+        <button class="tab is-on" data-act="rtab" data-v="doc" role="tab">문서 산출물</button>
+        <button class="tab" data-act="rtab" data-v="conn" role="tab">커넥터 허브<span class="tab-count" id="connCount">12</span></button>
+      </div>
+      <button class="icon-btn" data-act="expand-doc" title="크게 보기" aria-label="문서 크게 보기">
+        <svg class="ico"><use href="#i-expand"></use></svg>
+      </button>
+    </div>
+
+    <div class="col-body">
+      <div class="view" id="view-doc">
+        <div class="doc-toolbar" id="docToolbar"></div>
+        <div class="doc-scroll" id="docPreview">
+          <div class="empty" id="docEmpty">
+            <svg class="ico empty-ico"><use href="#i-doc"></use></svg>
+            <strong>아직 산출물이 없습니다</strong>
+            <p>워크플로우를 실행하면 Excel · Word · PowerPoint 문서가 여기에 나타나고, 바로 고쳐서 다시 받을 수 있습니다.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="view is-hidden" id="view-conn">
+        <div class="conn-head">
+          <p class="micro">내장 12종 + 직접 등록. 자격증명은 이 브라우저에만 마스킹 보관됩니다.</p>
+          <button class="btn btn-ghost btn-sm" data-act="new-connector"><svg class="ico"><use href="#i-plus"></use></svg>커스텀 추가</button>
+        </div>
+        <div class="conn-list" id="connList"></div>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<nav class="mobile-nav" aria-label="화면 전환">
+  <button class="mnav is-on" data-act="pane" data-v="left"><span>지시</span></button>
+  <button class="mnav" data-act="pane" data-v="center"><span>워크플로우</span></button>
+  <button class="mnav" data-act="pane" data-v="right"><span>산출물</span></button>
+</nav>
+
+<div id="modalRoot"></div>
+<div id="toastRoot" class="toast-root" role="status" aria-live="polite"></div>
+
+<script src="js/core.js" defer></script>
+<script src="js/zip.js" defer></script>
+<script src="js/yaml.js" defer></script>
+<script src="js/docx.js" defer></script>
+<script src="js/xlsx.js" defer></script>
+<script src="js/pptx.js" defer></script>
+<script src="js/connectors.js" defer></script>
+<script src="js/planner.js" defer></script>
+<script src="js/manifest.js" defer></script>
+<script src="js/engine.js" defer></script>
+<script src="js/app.js" defer></script>
+</body>
+</html>

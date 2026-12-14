@@ -1,0 +1,72 @@
+{
+  "url": "http://127.0.0.1:8123/",
+  "checks": {
+    "title": "RELAY AX STUDIO · 업무 자동화 워크스페이스",
+    "nodes": 4,
+    "templates": 8,
+    "connectors": 12,
+    "scroll_1440": [
+      1440,
+      1440
+    ],
+    "font_loaded": true,
+    "files": 1,
+    "approval_card": true,
+    "approval_targets": [
+      "대상Slack · chat.postMessage",
+      "방식POST slack.com",
+      "수신#영업-일일보고에",
+      "모드드라이런 (전송 안 됨)"
+    ],
+    "approval_buttons": [
+      "거절",
+      "이 세션 동안 허락",
+      "허락"
+    ],
+    "run_status": "완료 · 산출물을 확인하세요",
+    "log_rows": 7,
+    "doc_formats": [
+      "Word",
+      "Excel",
+      "PPT"
+    ],
+    "doc_docx": true,
+    "doc_pptx": true,
+    "doc_xlsx": true,
+    "expanded_slide_ratio": 1.78,
+    "inline_edit": true,
+    "download_size": 86695,
+    "yaml_len": 1451,
+    "yaml_apply": "매출 집계 · 보고 자동화 (YAML 수정)",
+    "yaml_error_shown": true,
+    "yaml_error_text": "✕ 1번째 단계의 type \"nonsense\" 은(는) 지원하지 않습니다. (extract·ai·connector·gate·document)\n\n! title 이 없어 \"업무 자동화\" 로 둡니다.",
+    "yaml_unchanged": true,
+    "xss_no_script": true,
+    "xss_no_img": true,
+    "xss_escaped": true,
+    "conn_test": "[live] HTTP 200 응답\nHTTP 200 · 152ms\nGET https://api.github.com/rate_limit\n응답: {\"resources\":{\"code_search\":{\"limit\":60,\"remaining\":55,\"reset\":1797279128,\"used\":5},\"core\":{\"limit\":60,\"remaining\":55,\"reset\":1797279128,\"used\":5},\"graphql\":{\"limit\":0,\"remaining\":0,\"reset\":1797280161,\"used\":0},\"integration_manifest\":{\"limit\":5000,\"remaining\":5000,\"reset\":1797280161,\"used\":0},\"search\":{\"limit\":10,\"remaining\":10,\"reset\":1797276621,\"used\":0}},\"rate\":{\"limit\":60,\"remaining\":55,\"rese…",
+    "minutes_mode": true,
+    "minutes_md": "회의록-정리-·-공유-회의록.md",
+    "llm_error": "실패 — HTTP 401 · Incorrect API key provided: sk-****\n힌트: 키가 올바르지 않거나 만료되었습니다.",
+    "theme": "dark",
+    "mobile_widths": [
+      390,
+      390
+    ],
+    "mobile_doc": true,
+    "mobile_scroll_after": [
+      390,
+      390
+    ]
+  },
+  "console_errors": [],
+  "expected_console_noise": [
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "phase": "llm-error-test"
+    }
+  ],
+  "failures": [],
+  "pass": true
+}
