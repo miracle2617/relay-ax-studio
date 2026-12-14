@@ -296,6 +296,18 @@
       var text = await res.text();
       var json = null;
       try { json = JSON.parse(text); } catch (e) { json = null; }
+      /* HTTP 200 이어도 본문이 실패를 말하는 API(Slack 등)를 성공으로 속이지 않는다 */
+      var providerError = json && json.ok === false ? (json.error || 'API 응답 오류') : null;
+      if (res.ok && providerError) {
+        return {
+          kind: 'api-error', ok: false, sent: true, status: res.status, statusText: res.statusText,
+          ms: Date.now() - started,
+          request: { method: req.method, url: req.url, headers: maskedHeaders(req.headers, inst.auth), body: req.body },
+          missing: req.missing,
+          response: { text: C.truncate(text, 4000), json: json },
+          message: 'HTTP 200 이지만 API 가 거부했습니다 — ' + providerError
+        };
+      }
       return {
         kind: res.ok ? 'live' : 'http',
         ok: res.ok,
