@@ -1,5 +1,5 @@
 {
-  "url": "https://miracle2617.github.io/relay-ax-studio/",
+  "url": "http://127.0.0.1:8123/",
   "checks": {
     "title": "RELAY AX STUDIO · 업무 자동화 워크스페이스",
     "nodes": 4,
@@ -44,10 +44,10 @@
     "xss_no_script": true,
     "xss_no_img": true,
     "xss_escaped": true,
-    "conn_test": "[live] HTTP 200 응답\nHTTP 200 · 115ms\nGET https://api.github.com/rate_limit\n응답: {\"resources\":{\"code_search\":{\"limit\":60,\"remaining\":53,\"reset\":1797279128,\"used\":7},\"core\":{\"limit\":60,\"remaining\":53,\"reset\":1797279128,\"used\":7},\"graphql\":{\"limit\":0,\"remaining\":0,\"reset\":1797280714,\"used\":0},\"integration_manifest\":{\"limit\":5000,\"remaining\":5000,\"reset\":1797280714,\"used\":0},\"search\":{\"limit\":10,\"remaining\":10,\"reset\":1797277174,\"used\":0}},\"rate\":{\"limit\":60,\"remaining\":53,\"rese…",
+    "conn_test": "[live] HTTP 200 응답\nHTTP 200 · 173ms\nGET https://api.github.com/rate_limit\n응답: {\"resources\":{\"code_search\":{\"limit\":60,\"remaining\":52,\"reset\":1797279128,\"used\":8},\"core\":{\"limit\":60,\"remaining\":52,\"reset\":1797279128,\"used\":8},\"graphql\":{\"limit\":0,\"remaining\":0,\"reset\":1797280983,\"used\":0},\"integration_manifest\":{\"limit\":5000,\"remaining\":5000,\"reset\":1797280983,\"used\":0},\"search\":{\"limit\":10,\"remaining\":10,\"reset\":1797277443,\"used\":0}},\"rate\":{\"limit\":60,\"remaining\":52,\"rese…",
     "minutes_mode": true,
     "minutes_md": "회의록-정리-·-공유-회의록.md",
-    "llm_error": "건너뜀 (라이브 검증에서는 목 엔드포인트가 없음)",
+    "llm_error": "실패 — HTTP 401 · Incorrect API key provided: sk-****\n힌트: 키가 올바르지 않거나 만료되었습니다.",
     "theme": "dark",
     "mobile_widths": [
       390,
@@ -60,7 +60,13 @@
     ]
   },
   "console_errors": [],
-  "expected_console_noise": [],
+  "expected_console_noise": [
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "phase": "llm-error-test"
+    }
+  ],
   "failures": [],
   "pass": true
 }

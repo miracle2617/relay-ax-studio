@@ -20,7 +20,7 @@ Excel · Word · PowerPoint 문서와 Slack/메일 발송까지 이어 주는 �
 | 단계 | 내용 |
 | --- | --- |
 | Trigger | "첨부한 매출 파일 집계해서 슬랙에 보고하고 PPT 만들어줘" 같은 한 줄 지시 |
-| Extract | `.csv` `.tsv` `.txt` `.md` `.json` 첨부를 **실제로 파싱** (헤더·행·숫자 열) |
+| Extract | `.xlsx` `.csv` `.tsv` `.txt` `.md` `.json` 첨부를 **실제로 파싱** (엑셀은 ZIP 해제 후 시트 XML 직접 읽기, 헤더·행·숫자 열·날짜·수식 결과) |
 | AI | 스마트 내장 엔진(키 불필요) 또는 Live AI(BYOK: OpenAI·Anthropic·호환 API) |
 | Connector | Slack·Gmail·네이버메일·Outlook·Teams·Sheets·Notion·GitHub·카카오·정부24 + **커스텀 HTTP** |
 | Approval Gate | 「먼저 묻기」일 때 실행이 멈추고 **승인 카드**(대상·본문·Payload)가 뜸 |
@@ -159,6 +159,9 @@ outputs: [xlsx, pptx, docx]
 # 1) 브라우저 통합 검증 — 콘솔 오류 0, 승인 카드, YAML, XSS, 커넥터 실HTTP, 모바일
 python3 tests/qa_ui.py
 
+# 1-2) .xlsx 를 브라우저에서 실제로 읽는지 (왕복 포함)
+python3 tests/qa_xlsx_read.py
+
 # 2) 브라우저에서 실제 Office 파일 꺼내기 → tests/out/docs/
 python3 tests/export_docs.py
 
@@ -182,6 +185,7 @@ python3 tests/qa_open.py
 | Live AI 오류 표면화 | 가짜 키 → `HTTP 401 · Incorrect API key` + 힌트 |
 | OOXML 스키마 | **25개 파일(8 템플릿 × 3 형식 + 편집본) · 위반 0건** |
 | 문서 교차 열기 | python-docx/pptx/openpyxl/mammoth 전부 OK (Excel 수식 5개/시트 확인) |
+| `.xlsx` 직접 읽기 | 5시트 20행 파싱 → 합계 26,080,000원 · 성장률 +18.4% 재계산 일치, 왕복 내보내기 정상 |
 
 라이브 URL 검증 결과도 동일하게 **콘솔 오류 0건 · 가로 스크롤 없음(1440/390) · 산출물 생성/편집/다운로드 정상** 입니다.
 
@@ -219,8 +223,9 @@ python3 -m http.server 8000
 - **브라우저 CORS**: Notion·카카오 등은 브라우저에서 직접 호출이 막힙니다. 프록시 URL 또는 서버 브릿지가 필요하며, 앱은 이를 '차단됨'으로 표시합니다.
 - **네이버 메일·정부24**: IMAP/SMTP·공식 API 가 없어 게이트웨이(브릿지) 주소가 필요합니다.
 - **Gmail/Graph 발송**: OAuth 액세스 토큰이 필요합니다(브라우저 저장). 토큰 발급 흐름은 포함하지 않습니다.
-- **첨부 파싱**: `.csv/.tsv/.txt/.md/.json` 지원. `.xlsx` 는 파일 형식으로 안내되지만 브라우저에서 직접 읽지 않고,
-  CSV/TSV 로 저장해 올리는 경로를 안내합니다(의도적으로 거짓 파싱을 하지 않음).
+- **첨부 파싱**: `.xlsx` 는 브라우저 안에서 ZIP(deflate) 해제 후 시트를 직접 읽습니다(`DecompressionStream` 필요: Chrome 80+/Safari 16.4+).
+  지원하지 않는 브라우저에서는 명확히 실패를 알립니다. 여러 시트 중 숫자 열이 가장 많은 시트를 기준으로 분석하고, 나머지 시트(최대 3개)는 산출물 Excel 에 함께 담습니다.
+  `.xls`(구형)·암호가 걸린 통합문서는 지원하지 않습니다.
 - Live AI 품질은 연결한 모델에 따릅니다. 숫자는 스마트 엔진이 계산한 값만 문서에 들어갑니다.
 
 ## 10. 구조
@@ -236,6 +241,7 @@ relay-ax-studio/
    ├─ yaml.js              YAML 서브셋 파서/직렬화 (블록 스칼라 · 인라인)
    ├─ docx.js              Word 빌더 (표·머리글/바닥글·페이지 번호)
    ├─ xlsx.js              Excel 빌더 (수식·서식·열너비·틀고정)
+   ├─ xlsx-read.js         Excel 리더 (ZIP deflate 해제 · 시트/공유문자열/날짜 파싱)
    ├─ pptx.js              PowerPoint 빌더 (16:9 슬라이드 6종)
    ├─ connectors.js        커넥터 카탈로그 12종 · 실제 fetch · CORS/프록시/드라이런
    ├─ planner.js           지시문 → 워크플로우 · 템플릿 8종

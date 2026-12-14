@@ -835,12 +835,34 @@
   /* ------------------------------------------------------------ attachments */
   function addFile(file) {
     var ext = (file.name.split('.').pop() || '').toLowerCase();
-    if (['csv', 'tsv', 'txt', 'md', 'json'].indexOf(ext) < 0) {
-      toast('지원하지 않는 형식입니다: .' + ext + ' (csv·tsv·txt·md·json)', 'bad');
+    if (['csv', 'tsv', 'txt', 'md', 'json', 'xlsx'].indexOf(ext) < 0) {
+      toast('지원하지 않는 형식입니다: .' + ext + ' (xlsx·csv·tsv·txt·md·json)', 'bad');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      toast('5MB 이하 파일만 첨부할 수 있습니다.', 'bad');
+    if (file.size > (ext === 'xlsx' ? 12 : 5) * 1024 * 1024) {
+      toast((ext === 'xlsx' ? '12MB' : '5MB') + ' 이하 파일만 첨부할 수 있습니다.', 'bad');
+      return;
+    }
+    if (ext === 'xlsx') {
+      var xr = new FileReader();
+      xr.onload = function () {
+        Relay.xlsxRead.readXlsx(xr.result).then(function (tables) {
+          var rows = tables.reduce(function (a, t) { return a + t.rows.length; }, 0);
+          state.attachments.push({
+            id: 'f-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+            name: file.name, ext: ext, size: file.size,
+            text: Relay.xlsxRead.tableToTsv(tables[0]), preTables: tables
+          });
+          renderFiles();
+          log('ok', '엑셀 첨부 — ' + file.name + ' · 시트 ' + tables.length + '개 · ' + C.fmtNum(rows) + '행 파싱');
+          toast('엑셀에서 ' + C.fmtNum(rows) + '행을 읽었습니다.', 'ok');
+        }).catch(function (e) {
+          toast('엑셀을 읽지 못했습니다: ' + e.message, 'bad');
+          log('err', '엑셀 파싱 실패 — ' + file.name, e.message);
+        });
+      };
+      xr.onerror = function () { toast('파일을 읽지 못했습니다.', 'bad'); };
+      xr.readAsArrayBuffer(file);
       return;
     }
     var reader = new FileReader();
@@ -959,7 +981,8 @@
       var rowCount = files.reduce(function (a, f) { return a + (f.table ? f.table.rows.length : 0); }, 0);
       state.run.stepStates[s.id] = 'done';
       stepOutput(s.id, files.map(function (f) {
-        return '· ' + f.name + (f.table ? ' — ' + f.table.rows.length + '행 × ' + f.table.headers.length + '열' : ' — 텍스트 ' + f.notes.length + '줄');
+        var sheetInfo = f.tables && f.tables.length > 1 ? ' (시트 ' + f.tables.length + '개)' : '';
+        return '· ' + f.name + (f.table ? sheetInfo + ' — ' + f.table.rows.length + '행 × ' + f.table.headers.length + '열' : ' — 텍스트 ' + f.notes.length + '줄');
       }).join('\n'));
       log('ok', '데이터 추출 — 파일 ' + files.length + '개, 표 ' + tableCount + '개, ' + C.fmtNum(rowCount) + '행 파싱');
       return;

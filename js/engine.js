@@ -14,6 +14,11 @@
     var ext = String(file.ext || '').toLowerCase().replace('.', '');
     var text = String(file.text || '');
     var out = { name: file.name, ext: ext, size: file.size || text.length, text: text, table: null, notes: [] };
+    if (file.preTables && file.preTables.length) {
+      out.tables = file.preTables.slice();
+      out.table = file.preTables.slice().sort(function (a, b) { return b.rows.length - a.rows.length; })[0];
+      return out;
+    }
 
     if (ext === 'csv' || ext === 'tsv' || ext === 'txt' || ext === 'md') {
       var looksTabular = ext === 'csv' || ext === 'tsv';
@@ -171,9 +176,21 @@
       return buildEmptyDataReport(ctx, report, notes);
     }
 
-    var primaryFile = tables[0];
-    var primary = primaryFile.table;
-    var profile = profileTable(primary);
+    /* 파일 → 표 평탄화 (엑셀은 시트마다 표 하나) */
+    var entries = [];
+    files.forEach(function (f) {
+      var list = f.tables && f.tables.length ? f.tables : (f.table ? [f.table] : []);
+      list.forEach(function (t) { entries.push({ file: f, table: t, profile: profileTable(t) }); });
+    });
+    var withNumbers = entries.filter(function (e) { return e.profile.numeric.length > 0; });
+    var primaryEntry = (withNumbers.length ? withNumbers : entries).slice().sort(function (a, b) {
+      var sa = a.profile.numeric.length * 1000 + a.table.rows.length + (a.file.ext === 'xlsx' ? 1 : 0);
+      var sb = b.profile.numeric.length * 1000 + b.table.rows.length + (b.file.ext === 'xlsx' ? 1 : 0);
+      return sb - sa;
+    })[0];
+    var primaryFile = primaryEntry.file;
+    var primary = primaryEntry.table;
+    var profile = primaryEntry.profile;
     var valueCol = detectValueCol(primary, profile);
     var categoryCol = profile.textCols.filter(function (c) { return c.unique >= 2 && c.unique <= 25; })[0] || null;
     var dateCol = profile.dateCol;
@@ -218,7 +235,8 @@
         cols: ['파일', '형식', '행', '열', '숫자 열'],
         rows: files.map(function (f) {
           var p = f.table ? profileTable(f.table) : null;
-          return [f.name, '.' + f.ext, p ? C.fmtNum(p.rowCount) : '—', p ? C.fmtNum(p.cols.length) : '—', p ? C.fmtNum(p.numeric.length) : '—'];
+          var label = f.name + (f.tables && f.tables.length > 1 ? ' (시트 ' + f.tables.length + ')' : '');
+          return [label, '.' + f.ext, p ? C.fmtNum(p.rowCount) : '—', p ? C.fmtNum(p.cols.length) : '—', p ? C.fmtNum(p.numeric.length) : '—'];
         }),
         weights: [4, 1.2, 1, 1, 1.4],
         aligns: ['l', 'l', 'r', 'r', 'r']
@@ -321,6 +339,36 @@
         });
       })
     });
+    /* 원본 파일의 '집계/월별' 같은 파생 시트는 우리가 새로 만들므로 중복을 피한다 */
+    var OWN_SHEETS = { '집계': 1, '항목별': 1, '월별': 1, '액션': 1, '요약': 1, '데이터': 1, '실행계획': 1, '회의록': 1, '액션아이템': 1 };
+    var extras = entries.filter(function (e) {
+      return e.table !== primary && !OWN_SHEETS[String(e.table.name || '').trim()];
+    }).slice(0, 3);
+    extras.forEach(function (e) {
+      var pr = e.profile;
+      var cols = e.table.headers.map(function (h, i) {
+        var col = pr.cols[i];
+        return {
+          label: h,
+          type: col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text',
+          width: Math.min(26, Math.max(10, String(h).length * 2 + 4))
+        };
+      });
+      report.sheets.push({
+        name: (e.table.name || '시트'),
+        title: primaryFile.name + ' · ' + (e.table.name || '시트'),
+        subtitle: C.fmtNum(e.table.rows.length) + '행',
+        cols: cols,
+        rows: e.table.rows.slice(0, 3000).map(function (r) {
+          return cols.map(function (c, i) {
+            var v = r[i];
+            if (c.type === 'number') { var n = C.toNumber(v); return n === null ? v : n; }
+            if (c.type === 'date') { var d = C.parseDate(v); return d ? C.fmtDate(d) : v; }
+            return v === undefined || v === null ? '' : v;
+          });
+        })
+      });
+    });
     report.sheets.push({
       name: '집계',
       title: '지표 요약',
@@ -357,7 +405,9 @@
       rows: report.actions.map(function (a, i) { return [String(i + 1), a.task, a.owner, a.due, a.status]; })
     });
 
-    report.sources = files.map(function (f) { return f.name + ' (' + C.bytesToSize(f.size) + ')'; });
+    report.sources = files.map(function (f) {
+      return f.name + (f.tables && f.tables.length > 1 ? ' (' + f.tables.length + '시트)' : '') + ' (' + C.bytesToSize(f.size) + ')';
+    });
     return report;
   }
 
