@@ -334,7 +334,7 @@
     if (monthly.length) {
       report.sections.push({
         heading: '기간 추이',
-        lead: monthly.length + '개 구간의 합계입니다' + (growth === null ? '.' : '. 직전 구간 대비 ' + (growth >= 0 ? '+' : '') + C.fmtPct(growth) + ' 변동했습니다.'),
+        lead: monthly.length + '개 구간의 합계입니다' + (growth === null ? '.' : '. 직전 구간 대비 ' + C.fmtPct(Math.abs(growth)) + (growth >= 0 ? ' 늘었습니다.' : ' 줄었습니다.')),
         table: {
           cols: ['기간', valueLabel + ' (원)', '전기 대비'],
           rows: monthly.map(function (m, i) {
@@ -369,7 +369,7 @@
       if (sec.heading === '데이터 개요') sec.takeaway = files.length + '개 파일 · ' + C.fmtNum(primary.rows.length) + '행을 읽었습니다';
       else if (sec.heading === '핵심 수치' && stats) sec.takeaway = valueLabel + ' 합계 ' + won(stats.sum) + ' · 평균 ' + won(stats.avg);
       else if (groups.length && sec.heading === categoryCol.label + '별 집계') sec.takeaway = groups[0].key + C.josa(groups[0].key, '이', '가') + ' ' + C.fmtPct(groups[0].sum / (groups.reduce(function (a, g) { return a + g.sum; }, 0) || 1)) + '로 1위';
-      else if (sec.heading === '기간 추이' && monthly.length >= 2) sec.takeaway = monthly[monthly.length - 1].month + C.josa(monthly[monthly.length - 1].month, '이', '가') + ' ' + (growth >= 0 ? '+' : '') + C.fmtPct(growth) + ' 변동';
+      else if (sec.heading === '기간 추이' && monthly.length >= 2) sec.takeaway = '직전 구간 대비 ' + C.fmtPct(Math.abs(growth)) + (growth >= 0 ? ' 늘었습니다' : ' 줄었습니다');
       else if (sec.heading === '인사이트') sec.takeaway = insights.slice(0, 2).join(' · ');
     });
 
