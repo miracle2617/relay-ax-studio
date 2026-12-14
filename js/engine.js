@@ -182,16 +182,21 @@
       var list = f.tables && f.tables.length ? f.tables : (f.table ? [f.table] : []);
       list.forEach(function (t) { entries.push({ file: f, table: t, profile: profileTable(t) }); });
     });
+    var DERIVED = /^(집계|요약|월별|항목별|인사이트|액션|실행계획|액션아이템|회의록)$/;
     var withNumbers = entries.filter(function (e) { return e.profile.numeric.length > 0; });
     var primaryEntry = (withNumbers.length ? withNumbers : entries).slice().sort(function (a, b) {
-      var sa = a.profile.numeric.length * 1000 + a.table.rows.length + (a.file.ext === 'xlsx' ? 1 : 0);
-      var sb = b.profile.numeric.length * 1000 + b.table.rows.length + (b.file.ext === 'xlsx' ? 1 : 0);
+      var da = DERIVED.test(String(a.table.name || '').trim()) ? -1 : 0;
+      var db = DERIVED.test(String(b.table.name || '').trim()) ? -1 : 0;
+      if (da !== db) return db - da;                       /* 원본 상세 시트 우선 */
+      var sa = a.profile.numeric.length * 1000 + a.table.rows.length;
+      var sb = b.profile.numeric.length * 1000 + b.table.rows.length;
       return sb - sa;
     })[0];
     var primaryFile = primaryEntry.file;
     var primary = primaryEntry.table;
     var profile = primaryEntry.profile;
     var valueCol = detectValueCol(primary, profile);
+    var valueLabel = valueCol ? String(valueCol.label).replace(/\s*\([^)]*\)\s*$/, '') : '';
     var categoryCol = profile.textCols.filter(function (c) { return c.unique >= 2 && c.unique <= 25; })[0] || null;
     var dateCol = profile.dateCol;
 
@@ -204,20 +209,63 @@
       if (prev) growth = (last - prev) / Math.abs(prev);
     }
 
+    var groupTotal = groups.reduce(function (a, g) { return a + g.sum; }, 0);
+    /* 조건 분기용 파생 지표 — 가격 격차, 재고 부족 품목 수 */
+    var spread = stats && stats.min ? (stats.max - stats.min) / Math.abs(stats.min) : null;
+    var shortage = null, shortageItems = [];
+    var curIdx = -1, safeIdx = -1, nameIdx = -1;
+    primary.headers.forEach(function (h, i) {
+      if (/현재고|재고수량|onhand/i.test(h)) curIdx = i;
+      if (/안전재고|safety/i.test(h)) safeIdx = i;
+      if (/품목|상품|item|name/i.test(h)) nameIdx = i;
+    });
+    if (curIdx >= 0 && safeIdx >= 0) {
+      shortage = 0;
+      primary.rows.forEach(function (r) {
+        var c = C.toNumber(r[curIdx]), sf = C.toNumber(r[safeIdx]);
+        if (c !== null && sf !== null && c < sf) {
+          shortage += 1;
+          shortageItems.push(nameIdx >= 0 ? String(r[nameIdx]) : ('행' + (shortageItems.length + 1)));
+        }
+      });
+    }
+    report.metrics = {
+      total: stats ? stats.sum : null,
+      spread: spread,
+      shortage: shortage,
+      shortage_items: shortageItems,
+      count: stats ? stats.count : primary.rows.length,
+      avg: stats ? stats.avg : null,
+      max: stats ? stats.max : null,
+      growth: growth,
+      top_share: groups.length ? groups[0].sum / (groupTotal || 1) : null,
+      groups: groups.length,
+      rows: primary.rows.length,
+      tables: entries.length,
+      files: files.length,
+      months: monthly.length
+    };
+
     report.subtitle = primaryFile.name + ' · ' + C.fmtNum(primary.rows.length) + '행 × ' + C.fmtNum(primary.headers.length) + '열' +
       (stats ? ' · ' + valueCol.label + ' 합계 ' + won(stats.sum) : '');
     var leadBits = [];
-    if (stats) leadBits.push(valueCol.label + ' 합계는 ' + won(stats.sum) + '(' + C.fmtNum(stats.count) + '건)');
-    if (groups.length) leadBits.push('가장 큰 ' + categoryCol.label + '은 ' + groups[0].key + '으로 전체의 ' + C.fmtPct(groups[0].sum / (groups.reduce(function (a, g) { return a + g.sum; }, 0) || 1)));
-    if (growth !== null) leadBits.push('직전 구간 대비 ' + (growth >= 0 ? '+' : '') + C.fmtPct(growth) + ' 변동');
+    if (stats) leadBits.push(valueLabel + ' 합계는 ' + won(stats.sum) + '(' + C.fmtNum(stats.count) + '건)입니다');
+    if (groups.length) {
+      leadBits.push('가장 큰 ' + categoryCol.label + C.josa(categoryCol.label, '은', '는') + ' ' + groups[0].key +
+        C.josa(groups[0].key, '이', '가') + ' 전체의 ' +
+        C.fmtPct(groups[0].sum / (groups.reduce(function (a, g) { return a + g.sum; }, 0) || 1)) + '를 차지했습니다');
+    }
+    if (growth !== null) {
+      leadBits.push('직전 구간 대비 ' + C.fmtPct(Math.abs(growth)) + (growth >= 0 ? ' 늘었습니다' : ' 줄었습니다'));
+    }
     report.lead = leadBits.length
-      ? leadBits.join('. ') + '. 모든 수치는 첨부 데이터에서 직접 계산했습니다.'
+      ? leadBits.join('. ') + '. 수치는 첨부 데이터에서 직접 계산했습니다.'
       : '첨부 데이터에서 숫자 열을 찾지 못해 정성적 정리만 수행했습니다.';
 
     report.kpis = [
-      { label: valueCol ? '총 ' + valueCol.label : '데이터 행', value: stats ? won(stats.sum) : C.fmtNum(primary.rows.length) + '행', note: stats ? C.fmtNum(stats.count) + '건 합계' : '숫자 열 없음' },
+      { label: valueCol ? '총 ' + valueLabel : '데이터 행', value: stats ? won(stats.sum) : C.fmtNum(primary.rows.length) + '행', note: stats ? C.fmtNum(stats.count) + '건 합계' : '숫자 열 없음' },
       { label: '평균', value: stats ? won(stats.avg) : '—', note: stats ? '건당 평균' : '' },
-      { label: '최대 ' + (valueCol ? valueCol.label : '값'), value: stats ? won(stats.max) : '—', note: stats ? '단일 최대' : '' },
+      { label: '최대 ' + (valueCol ? valueLabel : '값'), value: stats ? won(stats.max) : '—', note: stats ? '단일 최대' : '' },
       { label: '기간 성장률', value: growth === null ? '—' : (growth >= 0 ? '+' : '') + C.fmtPct(growth), note: monthly.length >= 2 ? monthly[monthly.length - 1].month + ' vs ' + monthly[monthly.length - 2].month : '날짜 열 없음' }
     ];
 
@@ -247,7 +295,7 @@
     if (stats) {
       report.sections.push({
         heading: '핵심 수치',
-        lead: valueCol.label + ' 열을 기준으로 계산했습니다. 모든 값은 첨부 데이터에서 직접 집계한 결과입니다.',
+        lead: valueLabel + ' 열을 기준으로 계산했습니다. 모든 값은 첨부 데이터에서 직접 집계한 결과입니다.',
         table: {
           cols: ['지표', '값', '산출식'],
           rows: [
@@ -272,7 +320,7 @@
         lead: '상위 ' + Math.min(8, groups.length) + '개 항목이 전체의 ' +
           C.fmtPct(groups.slice(0, Math.min(8, groups.length)).reduce(function (a, g) { return a + g.sum; }, 0) / (total || 1)) + '를 차지합니다.',
         table: {
-          cols: [categoryCol.label, '합계', '비중', '건수'],
+          cols: [categoryCol.label, '합계 (원)', '비중', '건수'],
           rows: groups.slice(0, 12).map(function (g) {
             return [g.key, won(g.sum), C.fmtPct(g.sum / (total || 1)), C.fmtNum(g.count) + '건'];
           }).concat([['합계', won(total), '100.0%', C.fmtNum(groups.reduce(function (a, g) { return a + g.count; }, 0)) + '건']]),
@@ -288,7 +336,7 @@
         heading: '기간 추이',
         lead: monthly.length + '개 구간의 합계입니다' + (growth === null ? '.' : '. 직전 구간 대비 ' + (growth >= 0 ? '+' : '') + C.fmtPct(growth) + ' 변동했습니다.'),
         table: {
-          cols: ['기간', valueCol.label + ' 합계', '전기 대비'],
+          cols: ['기간', valueLabel + ' (원)', '전기 대비'],
           rows: monthly.map(function (m, i) {
             var prev = i > 0 ? monthly[i - 1].value : null;
             var chg = prev ? (m.value - prev) / Math.abs(prev) : null;
@@ -303,44 +351,108 @@
     /* 05 인사이트 (계산된 사실만) */
     var insights = [];
     if (groups.length) {
-      insights.push('가장 큰 ' + categoryCol.label + '은(는) ' + groups[0].key + '으로 ' + won(groups[0].sum) + ', 전체의 ' + C.fmtPct(groups[0].sum / (total || 1)) + '입니다.');
+      insights.push('가장 큰 ' + categoryCol.label + C.josa(categoryCol.label, '은', '는') + ' ' + groups[0].key + C.josa(groups[0].key, '으로', '로') + ' ' + won(groups[0].sum) + ', 전체의 ' + C.fmtPct(groups[0].sum / (total || 1)) + '입니다.');
       if (groups.length > 1) insights.push('2위 ' + groups[1].key + '(' + won(groups[1].sum) + ')와는 ' + won(groups[0].sum - groups[1].sum) + ' 차이입니다.');
     }
     if (growth !== null) insights.push('직전 구간 대비 ' + (growth >= 0 ? '증가' : '감소') + '폭은 ' + C.fmtPct(Math.abs(growth)) + '입니다.');
     if (stats) insights.push('건당 평균은 ' + won(stats.avg) + '이고, 최대 건은 평균의 ' + (stats.avg ? (stats.max / stats.avg).toFixed(1) : '—') + '배입니다.');
     if (!insights.length) insights.push('수치를 계산할 숫자 열이 없어 정성적 정리만 수행했습니다.');
-    report.sections.push({ heading: '인사이트', lead: '아래 문장은 모두 위 계산값에서 바로 나온 사실입니다.', bullets: insights.slice(0, 5) });
+    var tierB = Relay.flow.tierOf({ tier: ctx.tier }).bullets;
+    report.sections.push({ heading: '인사이트', lead: '아래 문장은 모두 위 계산값에서 바로 나온 사실입니다.', bullets: insights.slice(0, tierB) });
     report.summaryPoints = insights.slice(0, 3);
 
     /* 실행 계획 */
     report.actions = suggestedActions(wf);
 
-    /* 시트 */
+    /* ── 표지/요약 문구용 결론(takeaway) ── */
+    report.sections.forEach(function (sec) {
+      if (sec.heading === '데이터 개요') sec.takeaway = files.length + '개 파일 · ' + C.fmtNum(primary.rows.length) + '행을 읽었습니다';
+      else if (sec.heading === '핵심 수치' && stats) sec.takeaway = valueLabel + ' 합계 ' + won(stats.sum) + ' · 평균 ' + won(stats.avg);
+      else if (groups.length && sec.heading === categoryCol.label + '별 집계') sec.takeaway = groups[0].key + C.josa(groups[0].key, '이', '가') + ' ' + C.fmtPct(groups[0].sum / (groups.reduce(function (a, g) { return a + g.sum; }, 0) || 1)) + '로 1위';
+      else if (sec.heading === '기간 추이' && monthly.length >= 2) sec.takeaway = monthly[monthly.length - 1].month + C.josa(monthly[monthly.length - 1].month, '이', '가') + ' ' + (growth >= 0 ? '+' : '') + C.fmtPct(growth) + ' 변동';
+      else if (sec.heading === '인사이트') sec.takeaway = insights.slice(0, 2).join(' · ');
+    });
+
+    /* ── Excel: 요약 대시보드 + 상세 + 집계/월별/액션 ── */
+    var now = new Date();
+    var headLine = primaryFile.name + ' · ' + C.fmtNum(primary.rows.length) + '행 × ' + C.fmtNum(primary.headers.length) + '열 · ' + C.fmtDate(now) + ' 기준';
+
     var dataCols = primary.headers.map(function (h, i) {
       var col = profile.cols[i];
+      var isNum = col.type === 'number';
       return {
-        label: h,
-        type: col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text',
-        width: Math.min(28, Math.max(10, String(h).length * 2 + 4))
+        label: h + (isNum && /매출|금액|비용|단가|amount|price/i.test(h) ? ' (원)' : ''),
+        type: isNum ? 'number' : col.type === 'date' ? 'date' : 'text',
+        width: isNum ? 16 : Math.min(30, Math.max(11, String(h).length * 2 + 5))
       };
     });
-    report.sheets.push({
-      name: '데이터',
-      title: wf.title + ' · 원본 데이터',
-      subtitle: primaryFile.name + ' · ' + C.fmtNum(primary.rows.length) + '행',
-      note: '아래 합계 행은 SUM/AVERAGE 실제 수식입니다.',
-      cols: dataCols,
-      rows: primary.rows.slice(0, 3000).map(function (r) {
-        return dataCols.map(function (c, i) {
-          var v = r[i];
-          if (c.type === 'number') { var n = C.toNumber(v); return n === null ? v : n; }
-          if (c.type === 'date') { var d = C.parseDate(v); return d ? C.fmtDate(d) : v; }
-          return v === undefined || v === null ? '' : v;
-        });
-      })
+    var detailRows = primary.rows.slice(0, 3000).map(function (r) {
+      return dataCols.map(function (c, i) {
+        var v = r[i];
+        if (c.type === 'number') { var n = C.toNumber(v); return n === null ? v : n; }
+        if (c.type === 'date') { var d = C.parseDate(v); return d ? C.fmtDate(d) : v; }
+        return v === undefined || v === null ? '' : v;
+      });
     });
-    /* 원본 파일의 '집계/월별' 같은 파생 시트는 우리가 새로 만들므로 중복을 피한다 */
-    var OWN_SHEETS = { '집계': 1, '항목별': 1, '월별': 1, '액션': 1, '요약': 1, '데이터': 1, '실행계획': 1, '회의록': 1, '액션아이템': 1 };
+
+    var summaryRows = [];
+    if (stats) {
+      summaryRows.push(['합계', won(stats.sum), 'SUM(' + valueCol.label + ')']);
+      summaryRows.push(['평균', won(stats.avg), 'AVERAGE(' + valueCol.label + ')']);
+      summaryRows.push(['최소', won(stats.min), 'MIN(' + valueCol.label + ')']);
+      summaryRows.push(['최대', won(stats.max), 'MAX(' + valueCol.label + ')']);
+      summaryRows.push(['건수', C.fmtNum(stats.count) + '건', 'COUNT(' + valueCol.label + ')']);
+    }
+
+    report.sheets.push({
+      name: '요약',
+      tabSelected: true,
+      blocks: [
+        { t: 'title', text: wf.title },
+        { t: 'sub', text: headLine + (report.meta && report.meta.author ? ' · 작성 ' + report.meta.author : '') },
+        { t: 'space', h: 1 },
+        { t: 'kpi', items: report.kpis.map(function (k) { return { label: k.label, value: k.value }; }) },
+        { t: 'space', h: 1 },
+        { t: 'heading', text: '핵심 지표' },
+        {
+          t: 'table', totals: false,
+          cols: [{ label: '지표', width: 24 }, { label: '값', width: 20 }, { label: '산출', width: 30 }],
+          rows: summaryRows
+        },
+        { t: 'note', text: '상세 내역 시트의 합계·비중은 실제 수식(=SUM, =AVERAGE, =비율)입니다. 원본 데이터를 고치면 자동으로 다시 계산됩니다.' }
+      ]
+    });
+
+    report.sheets.push({
+      name: '인사이트',
+      blocks: [
+        { t: 'title', text: '인사이트 — 이번 실행에서 확인한 것' },
+        { t: 'sub', text: primaryFile.name + ' · ' + C.fmtDate(now) + ' · 모든 문장은 계산값에서 바로 나온 사실입니다' },
+        { t: 'space', h: 1 },
+        {
+          t: 'table', totals: false,
+          cols: [{ label: 'No', width: 6 }, { label: '내용', width: 96, wrap: true }], rowHeight: 34,
+          rows: insights.map(function (t, i) { return [String(i + 1), t]; })
+        }
+      ]
+    });
+
+    report.sheets.push({
+      name: '상세',
+      freeze: 4,
+      blocks: [
+        { t: 'title', text: '상세 내역 — ' + primaryFile.name },
+        { t: 'sub', text: headLine },
+        { t: 'space', h: 1 },
+        {
+          t: 'table', cols: dataCols, rows: detailRows, totals: true, totalLabel: '합계'
+        },
+        { t: 'note', text: '합계 행은 SUM(숫자 열)·AVERAGE(비율 열) 수식입니다.' }
+      ]
+    });
+
+    /* 원본 통합문서의 다른 시트 */
+    var OWN_SHEETS = { '집계': 1, '항목별': 1, '월별': 1, '액션': 1, '요약': 1, '데이터': 1, '상세': 1, '실행계획': 1, '회의록': 1, '액션아이템': 1 };
     var extras = entries.filter(function (e) {
       return e.table !== primary && !OWN_SHEETS[String(e.table.name || '').trim()];
     }).slice(0, 3);
@@ -351,58 +463,89 @@
         return {
           label: h,
           type: col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text',
-          width: Math.min(26, Math.max(10, String(h).length * 2 + 4))
+          width: col.type === 'number' ? 16 : Math.min(28, Math.max(11, String(h).length * 2 + 5))
         };
       });
       report.sheets.push({
         name: (e.table.name || '시트'),
-        title: primaryFile.name + ' · ' + (e.table.name || '시트'),
-        subtitle: C.fmtNum(e.table.rows.length) + '행',
-        cols: cols,
-        rows: e.table.rows.slice(0, 3000).map(function (r) {
-          return cols.map(function (c, i) {
-            var v = r[i];
-            if (c.type === 'number') { var n = C.toNumber(v); return n === null ? v : n; }
-            if (c.type === 'date') { var d = C.parseDate(v); return d ? C.fmtDate(d) : v; }
-            return v === undefined || v === null ? '' : v;
-          });
-        })
+        blocks: [
+          { t: 'title', text: (e.table.name || '시트') + ' — ' + primaryFile.name },
+          { t: 'sub', text: C.fmtNum(e.table.rows.length) + '행 · ' + C.fmtDate(now) },
+          { t: 'space', h: 1 },
+          {
+            t: 'table', cols: cols, totals: true,
+            rows: e.table.rows.slice(0, 3000).map(function (r) {
+              return cols.map(function (c, i) {
+                var v = r[i];
+                if (c.type === 'number') { var n = C.toNumber(v); return n === null ? v : n; }
+                if (c.type === 'date') { var d = C.parseDate(v); return d ? C.fmtDate(d) : v; }
+                return v === undefined || v === null ? '' : v;
+              });
+            })
+          }
+        ]
       });
     });
-    report.sheets.push({
-      name: '집계',
-      title: '지표 요약',
-      subtitle: '첨부 데이터에서 직접 계산',
-      cols: [{ label: '구분', type: 'text', width: 18 }, { label: '값', type: 'number', width: 18 }, { label: '비고', type: 'text', width: 30 }],
-      rows: (stats ? [
-        ['합계', Math.round(stats.sum), valueCol.label],
-        ['평균', Math.round(stats.avg), valueCol.label],
-        ['최소', Math.round(stats.min), valueCol.label],
-        ['최대', Math.round(stats.max), valueCol.label]
-      ] : []).concat(groups.slice(0, 20).map(function (g) { return [categoryCol.label + ' · ' + g.key, Math.round(g.sum), C.fmtNum(g.count) + '건']; })),
-      totals: false
-    });
+
     if (groups.length) {
+      var totalSum = groups.reduce(function (a, g) { return a + g.sum; }, 0);
       report.sheets.push({
-        name: '항목별',
-        title: categoryCol.label + '별 집계',
-        cols: [{ label: categoryCol.label, type: 'text', width: 22 }, { label: '합계', type: 'number', width: 16 }, { label: '건수', type: 'number', width: 10 }],
-        rows: groups.map(function (g) { return [g.key, Math.round(g.sum), g.count]; })
+        name: '집계',
+        blocks: [
+          { t: 'title', text: categoryCol.label + '별 집계' },
+          { t: 'sub', text: '전체 합계 ' + won(totalSum) + ' · ' + C.fmtNum(groups.length) + '개 항목 · ' + C.fmtDate(now) },
+          { t: 'space', h: 1 },
+          {
+            t: 'table', totals: true, totalLabel: '합계',
+            cols: [
+              { label: categoryCol.label, width: 26 },
+              { label: valueLabel + ' 합계 (원)', width: 20, type: 'number' },
+              { label: '비중', width: 12, type: 'pct', shareOf: 1 },
+              { label: '건수', width: 10, type: 'number' }
+            ],
+            rows: groups.map(function (g) { return [g.key, Math.round(g.sum), null, g.count]; })
+          },
+          { t: 'note', text: '비중은 =해당 행 합계 / 전체 합계 수식입니다. 항목이 추가되면 자동 반영됩니다.' }
+        ]
       });
     }
     if (monthly.length) {
       report.sheets.push({
         name: '월별',
-        title: '기간별 합계',
-        cols: [{ label: '기간', type: 'text', width: 14 }, { label: valueCol.label, type: 'number', width: 18 }],
-        rows: monthly.map(function (m) { return [m.month, Math.round(m.value)]; })
+        blocks: [
+          { t: 'title', text: '기간별 ' + valueLabel },
+          { t: 'sub', text: monthly.length + '개 구간 · ' + C.fmtDate(now) },
+          { t: 'space', h: 1 },
+          {
+            t: 'table', totals: true, totalLabel: '누계',
+            cols: [
+              { label: '기간', width: 16 },
+              { label: valueLabel + ' (원)', width: 20, type: 'number' },
+              { label: '전기 대비', width: 14, type: 'pct', growthOf: 1 }
+            ],
+            rows: monthly.map(function (m) { return [m.month, Math.round(m.value), null]; })
+          }
+        ]
       });
     }
     report.sheets.push({
       name: '액션',
-      title: '실행 항목',
-      cols: [{ label: 'No', type: 'text', width: 6 }, { label: '할 일', type: 'text', width: 46 }, { label: '담당', type: 'text', width: 12 }, { label: '기한', type: 'text', width: 12 }, { label: '상태', type: 'text', width: 12 }],
-      rows: report.actions.map(function (a, i) { return [String(i + 1), a.task, a.owner, a.due, a.status]; })
+      blocks: [
+        { t: 'title', text: 'Action Items — 실행 항목' },
+        { t: 'sub', text: '담당 · 기한 · 상태를 그대로 채워 두었습니다. 필요하면 이 시트에서 바로 고치세요.' },
+        { t: 'space', h: 1 },
+        {
+          t: 'table', totals: false,
+          cols: [
+            { label: 'No', width: 6 },
+            { label: '할 일', width: 56 },
+            { label: '담당', width: 12 },
+            { label: '기한', width: 14 },
+            { label: '상태', width: 12 }
+          ],
+          rows: report.actions.map(function (a, i) { return [String(i + 1), a.task, a.owner, a.due, a.status]; })
+        }
+      ]
     });
 
     report.sources = files.map(function (f) {
@@ -561,6 +704,7 @@
       minutes: { attendees: attendees, agenda: agenda, decisions: decisions }
     };
     report.lead = '참석 ' + (attendees.length ? attendees.length + '명' : '미기재') + ' · 안건 ' + agenda.length + '건 · 결정 ' + decisions.length + '건 · Action Item ' + actions.length + '건으로 정리했습니다.';
+    report.metrics = { attendees: attendees.length, agenda: agenda.length, decisions: decisions.length, actions: actions.length, files: files.length };
 
     report.sections.push({
       heading: '회의 개요',
@@ -628,8 +772,10 @@
     return best.type;
   }
 
-  function replyDraft(type, subject) {
-    var head = '안녕하세요, 박영준입니다.\n';
+  function replyDraft(type, subject, brain) {
+    brain = brain || {};
+    var who = brain.author || '박영준';
+    var head = '안녕하세요, ' + who + '입니다.\n';
     var map = {
       '계약·발주': '보내주신 조건 확인했습니다. 단가·납기 기준으로 검토 후 오늘 안에 회신드리겠습니다.\n추가로 확인이 필요한 항목이 있으면 아래에 정리해 두었습니다.\n',
       '청구·정산': '청구 내역 확인했습니다. 금액·계좌 정보 대조 후 처리 일정을 회신드리겠습니다.\n',
@@ -639,7 +785,7 @@
       '공지': '안내 확인했습니다. 적용 일정에 맞춰 준비하겠습니다.\n',
       '일반': '메일 잘 받았습니다. 확인 후 회신드리겠습니다.\n'
     };
-    return head + (map[type] || map['일반']) + '\n감사합니다.\n박영준 드림' + (subject ? '\n\n[원문 제목] ' + subject : '');
+    return head + (map[type] || map['일반']) + '\n감사합니다.\n' + (brain.signature || (who + ' 드림')) + (subject ? '\n\n[원문 제목] ' + subject : '');
   }
 
   function buildMailReport(ctx) {
@@ -678,6 +824,7 @@
       sources: files.map(function (f) { return f.name; }),
       summaryPoints: Object.keys(counts).map(function (k) { return k + ' ' + counts[k] + '건'; }).slice(0, 3)
     };
+    report.metrics = { mails: rows.length, needReply: rows.filter(function (r) { return r.type !== '광고·스팸'; }).length, files: files.length };
     report.lead = rows.length + '건을 5개 유형으로 나눴습니다. 답장 초안은 ' +
       rows.filter(function (r) { return r.type !== '광고·스팸'; }).length + '건이며, 발송 전 승인 카드에서 수신자·본문을 확인합니다.';
 
@@ -697,9 +844,9 @@
     var types = Object.keys(counts);
     report.sections.push({
       heading: '답장 초안',
-      lead: '유형별 기본 문안입니다. 발송 전 승인 카드에서 수신자·제목·본문을 그대로 확인합니다.',
+      lead: '유형별 기본 문안입니다. 문체는 Brain 설정(' + (ctx.brain && ctx.brain.tone ? ctx.brain.tone : '정중') + ')을 따르고, 발송 전 승인 카드에서 수신자·제목·본문을 확인합니다.',
       bullets: types.filter(function (t) { return t !== '광고·스팸'; }).map(function (t) {
-        return t + ' (' + counts[t] + '건) → ' + C.truncate(replyDraft(t, '').split('\n')[1] || '', 90);
+        return t + ' (' + counts[t] + '건) → ' + C.truncate(replyDraft(t, '', ctx.brain).split('\n')[1] || '', 90);
       })
     });
 
@@ -718,7 +865,7 @@
       name: '답장초안',
       title: '답장 초안 모음',
       cols: [{ label: '유형', type: 'text', width: 16 }, { label: '초안', type: 'text', width: 90 }],
-      rows: types.map(function (t) { return [t, replyDraft(t, '')]; }),
+      rows: types.map(function (t) { return [t, replyDraft(t, '', ctx.brain)]; }),
       totals: false
     });
     return report;
@@ -928,12 +1075,180 @@
     return { ok: true, report: merged, raw: res.text };
   }
 
+
+  /* ------------------------------------------------------ 이메일 초안 */
+  function nextBusinessDay(from, days) {
+    var d = from ? new Date(from) : new Date();
+    var add = 0;
+    while (add < (days || 2)) {
+      d.setDate(d.getDate() + 1);
+      if (d.getDay() !== 0 && d.getDay() !== 6) add += 1;
+    }
+    return d;
+  }
+
+  function buildEmailDraft(report, ctx) {
+    var brain = report.brain || {};
+    var author = brain.author || '박영준';
+    var company = brain.company || '';
+    var dept = brain.department || '';
+    var tone = brain.tone || '정중';
+    var name = (ctx && ctx.emailName) || '';
+    var to = (ctx && ctx.emailTo) || '';
+    var dday = nextBusinessDay(new Date(), 2);
+    var due = C.fmtDate(dday) + ' (' + ['일', '월', '화', '수', '목', '금', '토'][dday.getDay()] + ')';
+    var kpis = (report.kpis || []).slice(0, 4);
+    var actions = (report.actions || []).slice(0, 3);
+    var docNames = (report.sheets && report.sheets.length ? 'Excel' : '') +
+      (report.sections ? ' · Word' : '') + ' · PowerPoint';
+
+    var subject = '[' + (company || '업무') + '] ' + report.title +
+      (kpis[0] ? ' — ' + kpis[0].label + ' ' + kpis[0].value : '');
+    if (subject.length > 78) subject = C.truncate(subject, 76);
+
+    var lead = String(report.lead || report.subtitle || '').trim();
+    lead = lead.replace(/(모든\s*)?수치는[^.]*\./g, '').replace(/\s{2,}/g, ' ').trim();
+    if (lead && !/[.!?]$/.test(lead)) lead += '.';
+
+    var hi = name ? name + '님, 안녕하세요.' : '안녕하세요.';
+    var lines = [];
+
+    if (tone === '격식') {
+      lines.push('수신: ' + (name || '관계자') + '님');
+      if (dept) lines.push('참조: ' + dept);
+      lines.push('발신: ' + [company, dept, author].filter(Boolean).join(' '));
+      lines.push('');
+      lines.push('아래와 같이 「' + report.title + '」 결과를 보고드립니다.');
+      lines.push('');
+      lines.push('1. 개요');
+      lines.push('   ' + (lead || report.subtitle || ''));
+      lines.push('');
+      lines.push('2. 핵심 지표');
+      kpis.forEach(function (k) { lines.push('   - ' + k.label + ': ' + k.value + (k.note ? ' (' + k.note + ')' : '')); });
+      lines.push('');
+      lines.push('3. 후속 조치');
+      actions.forEach(function (a, i) { lines.push('   ' + (i + 1) + ') ' + a.task + ' — 담당 ' + a.owner + ', 기한 ' + a.due); });
+      lines.push('');
+      lines.push('4. 요청 사항');
+      lines.push('   - ' + due + '까지 검토 의견 회신을 부탁드립니다.');
+      lines.push('   - 첨부: ' + docNames);
+      lines.push('');
+      lines.push('감사합니다.');
+      lines.push([company, dept, author].filter(Boolean).join(' '));
+    } else if (tone === '간결') {
+      lines.push(hi);
+      lines.push(lead || report.subtitle || '');
+      lines.push('');
+      kpis.slice(0, 2).forEach(function (k) { lines.push('· ' + k.label + ': ' + k.value); });
+      if (actions.length) {
+        lines.push('');
+        lines.push('· 요청: ' + actions[0].task + ' (' + actions[0].owner + ', ' + actions[0].due + ')');
+      }
+      lines.push('· 회신: ' + due + '까지 부탁드립니다.');
+      lines.push('');
+      lines.push('감사합니다.');
+      lines.push(brain.signature || (author + ' 드림'));
+    } else {
+      /* 정중 · 친근 */
+      lines.push(hi);
+      lines.push('');
+      lines.push((company ? company + ' ' : '') + (dept ? dept + ' ' : '') + author + '입니다.');
+      lines.push('「' + report.title + '」 결과를 정리해 공유드립니다.');
+      lines.push('');
+      lines.push('먼저 결론부터 말씀드리면, ' + (lead || report.subtitle || '') + '');
+      lines.push('');
+      lines.push('■ 핵심 지표');
+      kpis.forEach(function (k) { lines.push('  - ' + k.label + ': ' + k.value + (k.note ? ' (' + k.note + ')' : '')); });
+      if (actions.length) {
+        lines.push('');
+        lines.push('■ 확인 부탁드리는 사항');
+        actions.forEach(function (a, i) { lines.push('  ' + (i + 1) + '. ' + a.task + ' — ' + a.owner + ', ' + a.due); });
+      }
+      lines.push('');
+      lines.push('■ 회신 기한');
+      lines.push('  ' + due + '까지 의견 주시면 그에 맞춰 반영하겠습니다.');
+      lines.push('  첨부: ' + docNames + ' 파일');
+      lines.push('');
+      lines.push((tone === '친근' ? '편하게 회신 주세요. 감사합니다.' : '감사합니다.'));
+      var sig = brain.signature || (author + ' 드림');
+      lines.push(sig);
+      var compLine = [company, (dept && sig.indexOf(dept) < 0 ? dept : '')].filter(Boolean).join(' ');
+      if (compLine) lines.push(compLine);
+    }
+
+    return {
+      to: to,
+      cc: '',
+      subject: subject,
+      body: lines.join('\n'),
+      tone: tone,
+      due: due,
+      attachments: ['xlsx', 'docx', 'pptx']
+    };
+  }
+
+  /* --------------------------------------------------- brain / knowledge */
+  function applyBrain(report, brain) {
+    brain = brain || {};
+    report.brain = brain;
+    report.meta = report.meta || {};
+    if (brain.author) report.meta.author = brain.author;
+    if (brain.department) report.meta.department = brain.department;
+    if (brain.company) {
+      report.company = brain.company;
+      report.footer = (brain.company ? brain.company + ' · ' : '') + 'RELAY AX STUDIO 가 작성한 초안';
+    }
+    report.signature = brain.signature || report.meta.author || '';
+    report.tone = brain.tone || '정중';
+    report.toneHint = Relay.flow.toneHint(report.tone);
+    return report;
+  }
+
+  function attachKb(report, hits) {
+    if (!hits || !hits.length) return report;
+    report.kbHits = hits;
+    var names = [];
+    hits.forEach(function (h) { if (names.indexOf(h.doc) < 0) names.push(h.doc); });
+    report.sections.push({
+      heading: '지식베이스 근거',
+      lead: '등록된 사내 문서 ' + names.length + '건에서 관련 내용 ' + hits.length + '조각을 찾아 반영했습니다. 원문과 대조해 확인하세요.',
+      table: {
+        cols: ['문서', '위치', '인용'],
+        rows: hits.map(function (h) {
+          return [h.doc, h.heading || '본문', C.truncate(String(h.text).replace(/\s+/g, ' '), 90)];
+        }),
+        weights: [2.2, 1.6, 5],
+        aligns: ['l', 'l', 'l']
+      },
+      note: '지식베이스 검색은 단어 일치도(2-gram 포함) 기준입니다. 인용문은 원문 그대로입니다.'
+    });
+    hits.forEach(function (h) {
+      var tag = h.doc + (h.heading ? ' · ' + h.heading : '');
+      if (report.sources.indexOf(tag) < 0) report.sources.push('지식베이스: ' + tag);
+    });
+    if (report.lead) report.lead += ' 사내 기준 ' + names.length + '건을 참고했습니다.';
+    else report.lead = '사내 기준 ' + names.length + '건을 참고해 정리했습니다.';
+    return report;
+  }
+
   /* ------------------------------------------------------------ dispatch */
   function build(kind, ctx) {
-    if (kind === 'minutes') return buildMinutesReport(ctx);
-    if (kind === 'inbox') return buildMailReport(ctx);
-    if (kind === 'sales' || kind === 'quote' || kind === 'stock' || kind === 'api') return buildDataReport(ctx);
-    return buildGenericReport(ctx);
+    var tierKey = (ctx && ctx.tier) || 'balanced';
+    var tier = Relay.flow.tierOf({ tier: tierKey });
+    var report;
+    if (kind === 'minutes') report = buildMinutesReport(ctx);
+    else if (kind === 'inbox') report = buildMailReport(ctx);
+    else if (kind === 'sales' || kind === 'quote' || kind === 'stock' || kind === 'api') report = buildDataReport(ctx);
+    else report = buildGenericReport(ctx);
+    report.tier = { key: tierKey, label: tier.label };
+    if (report.sections.length > tier.sections) {
+      // 정밀도가 낮은 티어에서는 뒤쪽 부가 섹션을 줄인다 (핵심 섹션은 유지)
+      report.sections = report.sections.slice(0, Math.max(4, tier.sections));
+    }
+    applyBrain(report, (ctx && ctx.brain) || Relay.flow.getBrain());
+    attachKb(report, (ctx && ctx.kbHits) || []);
+    report.email = buildEmailDraft(report, ctx || {});
+    return report;
   }
 
   function prepareContext(workflow, attachments) {
@@ -951,6 +1266,7 @@
     extractJson: extractJson,
     classifyMail: classifyMail,
     replyDraft: replyDraft,
+    buildEmailDraft: buildEmailDraft,
     suggestedActions: suggestedActions
   };
 })(window);

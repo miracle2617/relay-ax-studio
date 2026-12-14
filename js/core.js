@@ -71,6 +71,15 @@
     return fmtNum(n);
   }
 
+  /** 받침 유무에 맞는 조사 선택 — josa('지점','은','는') → '은' */
+  function josa(word, withBatchim, withoutBatchim) {
+    var t = String(word === null || word === undefined ? '' : word).trim();
+    if (!t) return withBatchim;
+    var code = t.charCodeAt(t.length - 1);
+    if (code < 0xac00 || code > 0xd7a3) return withBatchim;
+    return ((code - 0xac00) % 28) ? withBatchim : withoutBatchim;
+  }
+
   function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
   function round(n, d) { var p = Math.pow(10, d || 0); return Math.round(n * p) / p; }
 
@@ -212,6 +221,7 @@
     fmtPct: fmtPct,
     fmtCompact: fmtCompact,
     clamp: clamp,
+    josa: josa,
     round: round,
     slug: slug,
     truncate: truncate,

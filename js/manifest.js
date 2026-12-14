@@ -15,10 +15,11 @@
     '자격증명(API 키·토큰)은 여기에 쓰지 않습니다. 브라우저 저장소의 vault 에만 있습니다.'
   ].join('\n');
 
+  var COMMON_KEYS = ['when', 'onFalse', 'retry', 'fallback'];
   var KNOWN_STEP_KEYS = {
     extract: ['id', 'type', 'title', 'detail', 'source', 'formats', 'connector', 'action'],
-    ai: ['id', 'type', 'title', 'detail', 'model', 'prompt'],
-    connector: ['id', 'type', 'title', 'detail', 'connector', 'action', 'method', 'ask', 'external', 'payload'],
+    ai: ['id', 'type', 'title', 'detail', 'model', 'prompt', 'tier'],
+    connector: ['id', 'type', 'title', 'detail', 'connector', 'action', 'method', 'ask', 'external', 'payload', 'access'],
     gate: ['id', 'type', 'title', 'detail', 'ask'],
     document: ['id', 'type', 'title', 'detail', 'formats']
   };
@@ -47,6 +48,19 @@
       } else if (s.type === 'document') {
         base.formats = (s.formats || ['docx']).slice();
       }
+      /* ── 고도화 필드 (Router · Retry/Fallback · Guardrail · Tier) ── */
+      if (s.when && s.when.field) {
+        base.when = { field: s.when.field, op: s.when.op || '==', value: s.when.value === undefined ? '' : s.when.value };
+        if (s.onFalse) base.onFalse = s.onFalse;
+      }
+      if (s.retry && s.retry.attempts > 1) {
+        base.retry = { attempts: Number(s.retry.attempts), delay_ms: Number(s.retry.delay_ms || s.retry.delayMs || 500) };
+      }
+      if (s.fallback) {
+        base.fallback = typeof s.fallback === 'string' ? s.fallback : JSON.parse(JSON.stringify(s.fallback));
+      }
+      if (s.type === 'ai' && s.tier) base.tier = s.tier;
+      if (s.type === 'connector' && s.access) base.access = s.access;
       return base;
     });
 
@@ -67,14 +81,32 @@
         default_permission: wf.permission || 'ask',
         require_approval_for: ['mail.send', 'message.post', 'api.delete', 'document.submit']
       },
-      trigger: {
-        type: (wf.trigger && wf.trigger.type) || 'manual',
-        input: (wf.trigger && wf.trigger.input) || ''
+      trigger: triggerObject(wf),
+      limits: {
+        max_tasks: Relay.flow.limitsOf(wf).maxTasks,
+        max_runtime_sec: Relay.flow.limitsOf(wf).maxRuntimeSec
       },
       steps: steps,
       outputs: outputs
     };
     return obj;
+  }
+
+  function triggerObject(wf) {
+    var t = wf.trigger || {};
+    var out = { type: t.type || 'manual', input: t.input || '' };
+    if (out.type === 'cron') {
+      out.cron = t.cron || '0 9 * * 1';
+    }
+    if (out.type === 'webhook') {
+      out.webhook = {
+        path: (t.webhook && t.webhook.path) || '/hooks/relay-workflow',
+        method: (t.webhook && t.webhook.method) || 'POST',
+        sample: (t.webhook && t.webhook.sample) || { order_id: 'A-1029', amount: 1250000, memo: '긴급 발주 요청' }
+      };
+    }
+    if (t.schedule_note) out.schedule_note = t.schedule_note;
+    return out;
   }
 
   function toYaml(wf) {
@@ -89,7 +121,7 @@
       return null;
     }
     if (!s.title) errors.push((index + 1) + '번째 단계에 title 이 없습니다.');
-    var known = KNOWN_STEP_KEYS[type] || [];
+    var known = (KNOWN_STEP_KEYS[type] || []).concat(COMMON_KEYS);
     Object.keys(s).forEach(function (k) {
       if (known.indexOf(k) < 0) warnings.push((index + 1) + '번째 단계(' + type + ')의 "' + k + '" 키는 알 수 없어 무시했습니다.');
     });
@@ -128,6 +160,43 @@
       out.formats = fmts.filter(function (f) { return ['xlsx', 'docx', 'pptx', 'minutes', 'md', 'html'].indexOf(f) >= 0; });
       if (!out.formats.length) errors.push((index + 1) + '번째 document 단계의 formats 가 비었습니다.');
     }
+
+    /* ── 조건 분기 ── */
+    if (s.when && s.when.field) {
+      var allowedOps = Object.keys(Relay.flow.OPS);
+      var op = String(s.when.op || '==');
+      if (allowedOps.indexOf(op) < 0 && allowedOps.indexOf(op.toLowerCase()) < 0) {
+        errors.push((index + 1) + '번째 단계의 조건 연산자 "' + op + '" 은(는) 지원하지 않습니다. (' + allowedOps.join('·') + ')');
+      }
+      out.when = { field: String(s.when.field), op: op, value: s.when.value === undefined ? '' : s.when.value };
+      if (s.onFalse) {
+        out.onFalse = String(s.onFalse);
+        if (['skip', 'stop'].indexOf(out.onFalse) < 0) warnings.push((index + 1) + '번째 단계의 onFalse "' + out.onFalse + '" 는 단계 id 로 간주합니다.');
+      } else out.onFalse = 'skip';
+    }
+    /* ── 재시도 / 대체 경로 ── */
+    if (s.retry && typeof s.retry === 'object' && Number(s.retry.attempts) > 1) {
+      out.retry = { attempts: Math.min(5, Math.max(1, Number(s.retry.attempts))), delay_ms: Number(s.retry.delay_ms || 500) };
+    }
+    if (s.fallback) {
+      if (typeof s.fallback === 'string') {
+        if (['skip', 'stop', 'draft'].indexOf(s.fallback) < 0) errors.push((index + 1) + '번째 단계의 fallback 문자열은 skip·stop·draft 중 하나여야 합니다.');
+        out.fallback = s.fallback;
+      } else if (typeof s.fallback === 'object' && s.fallback.connector) {
+        out.fallback = { connector: String(s.fallback.connector), action: s.fallback.action ? String(s.fallback.action) : '' };
+      } else {
+        errors.push((index + 1) + '번째 단계의 fallback 형식이 올바르지 않습니다.');
+      }
+    }
+    /* ── 모델 티어 · 커넥터 가드레일 ── */
+    if (type === 'ai' && s.tier) {
+      if (['fast', 'balanced', 'deep'].indexOf(String(s.tier)) < 0) errors.push((index + 1) + '번째 ai 단계의 tier 는 fast·balanced·deep 중 하나여야 합니다.');
+      else out.tier = String(s.tier);
+    }
+    if (type === 'connector' && s.access) {
+      if (['read', 'write'].indexOf(String(s.access)) < 0) errors.push((index + 1) + '번째 connector 단계의 access 는 read 또는 write 여야 합니다.');
+      else out.access = String(s.access);
+    }
     return out;
   }
 
@@ -157,6 +226,20 @@
       if (ids[s.id]) errors.push('단계 id "' + s.id + '" 가 중복됩니다.');
       ids[s.id] = true;
     });
+    /* onFalse 가 단계 id 를 가리키면 존재해야 한다 */
+    steps.forEach(function (st) {
+      if (st.onFalse && ['skip', 'stop'].indexOf(st.onFalse) < 0 && !ids[st.onFalse]) {
+        errors.push('"' + st.id + '" 단계의 onFalse 가 가리키는 단계 "' + st.onFalse + '" 가 없습니다.');
+      }
+    });
+
+    var trig = obj.trigger && typeof obj.trigger === 'object' ? obj.trigger : { type: 'manual', input: '' };
+    var trigType = ['manual', 'webhook', 'cron'].indexOf(String(trig.type || 'manual')) >= 0 ? String(trig.type || 'manual') : 'manual';
+    if (trigType === 'cron' && !Relay.flow.cronValid(trig.cron)) {
+      errors.push('trigger.cron "' + (trig.cron || '') + '" 이 올바른 5필드 cron 이 아닙니다.');
+    }
+    var limits = obj.limits && typeof obj.limits === 'object' ? obj.limits : {};
+
     return {
       ok: errors.length === 0,
       errors: errors,
@@ -169,8 +252,18 @@
         description: obj.description ? String(obj.description) : '',
         permission: perm === 'auto' ? 'auto' : 'ask',
         trigger: {
-          type: (obj.trigger && obj.trigger.type) || 'manual',
-          input: (obj.trigger && obj.trigger.input) || ''
+          type: trigType,
+          input: trig.input || '',
+          cron: trig.cron || '0 9 * * 1',
+          webhook: {
+            path: (trig.webhook && trig.webhook.path) || '/hooks/relay-workflow',
+            method: (trig.webhook && trig.webhook.method) || 'POST',
+            sample: (trig.webhook && trig.webhook.sample) || {}
+          }
+        },
+        limits: {
+          maxTasks: Number(limits.max_tasks || 30),
+          maxRuntimeSec: Number(limits.max_runtime_sec || 180)
         },
         steps: steps
       }

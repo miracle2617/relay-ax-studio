@@ -225,13 +225,22 @@
     return s;
   }
 
+  /** 긴 제목이 상자를 넘지 않도록 크기를 줄인다 */
+  function titleSize(text) {
+    var n = String(text || '').length;
+    if (n > 46) return 18;
+    if (n > 34) return 21;
+    if (n > 24) return 23.5;
+    return 26;
+  }
+
   function headerShapes(id, eyebrow, title) {
     var s = [];
     s.push(rect(id++, 0, 0, SW, inch(0.08), ACCENT));
-    s.push(textBox(id++, inch(0.9), inch(0.55), inch(8), inch(0.26),
+    s.push(textBox(id++, inch(0.9), inch(0.55), inch(9.5), inch(0.26),
       [para(eyebrow, { size: 9, color: ACCENT, bold: true })], {}));
-    s.push(textBox(id++, inch(0.9), inch(0.85), inch(10.6), inch(0.75),
-      [para(title, { size: 26, color: INK, bold: true, line: 1.1 })], {}));
+    s.push(textBox(id++, inch(0.9), inch(0.85), inch(11.4), inch(0.75),
+      [para(title, { size: titleSize(title), color: INK, bold: true, line: 1.12 })], {}));
     s.push(line(id++, inch(0.9), inch(1.66), inch(11.5), inch(0.012), LINE));
     return s;
   }
@@ -248,11 +257,11 @@
   function summarySlide(deck, idStart, page, total) {
     var id = idStart, s = [];
     s.push(rect(id++, 0, 0, SW, inch(0.08), ACCENT));
-    s = s.concat(headerShapes(id, 'SUMMARY · 핵심 요약', deck.summaryTitle || '한눈에 보는 결과'));
+    s = s.concat(headerShapes(id, 'SUMMARY · 결론', deck.summaryTitle || '한눈에 보는 결론'));
     id += 10;
     var lead = deck.lead || deck.subtitle || '';
-    s.push(textBox(id++, inch(0.9), inch(1.95), inch(11.5), inch(1.1),
-      [para(lead, { size: 13, color: BODY, line: 1.5 })], {}));
+    s.push(textBox(id++, inch(0.9), inch(1.95), inch(11.5), inch(1.15),
+      [para(C.truncate(lead, 230), { size: lead.length > 150 ? 11.5 : 13, color: BODY, line: 1.5 })], {}));
     var kpis = (deck.kpis || []).slice(0, 4);
     var cw = kpis.length ? Math.min(inch(2.75), Math.floor(inch(11.5) / kpis.length) - inch(0.12)) : inch(2.75);
     kpis.forEach(function (k, i) {
@@ -281,14 +290,14 @@
   function tableSlide(section, idStart, page, total, idx) {
     var id = idStart, s = [];
     s.push(rect(id++, 0, 0, SW, inch(0.08), ACCENT));
-    s = s.concat(headerShapes(id, 'DATA · 데이터 표 ' + (idx || ''), section.heading || '데이터 요약'));
+    s = s.concat(headerShapes(id, 'DATA · ' + (section.heading || '데이터'), C.truncate(section.takeaway || section.heading || '데이터 요약', 62)));
     id += 10;
     if (section.lead) {
       s.push(textBox(id++, inch(0.9), inch(1.9), inch(11.5), inch(0.5),
         [para(C.truncate(section.lead, 240), { size: 11, color: BODY, line: 1.4 })], {}));
     }
     var rows = [section.table.cols].concat(section.table.rows);
-    var maxRows = 12;
+    var maxRows = 9;
     var cut = rows.length > maxRows;
     var shown = rows.slice(0, maxRows);
     s.push(tableShape(id++, inch(0.9), inch(2.5), inch(11.5), shown, {
@@ -305,7 +314,7 @@
   function insightSlide(section, idStart, page, total, idx) {
     var id = idStart, s = [];
     s.push(rect(id++, 0, 0, SW, inch(0.08), ACCENT));
-    s = s.concat(headerShapes(id, 'INSIGHT · 해석 ' + (idx || ''), section.heading || '인사이트'));
+    s = s.concat(headerShapes(id, 'INSIGHT · ' + (section.heading || '해석'), C.truncate(section.takeaway || section.heading || '인사이트', 62)));
     id += 10;
     var bullets = (section.bullets || []).slice(0, 4);
     bullets.forEach(function (b, i) {
@@ -327,7 +336,7 @@
   function planSlide(actions, idStart, page, total) {
     var id = idStart, s = [];
     s.push(rect(id++, 0, 0, SW, inch(0.08), ACCENT));
-    s = s.concat(headerShapes(id, 'NEXT · 실행 계획', 'Action Items'));
+    s = s.concat(headerShapes(id, 'NEXT · 실행 계획', '담당·기한이 지정된 실행 항목 ' + actions.length + '개'));
     id += 10;
     var rows = [['No', '할 일', '담당', '기한', '상태']].concat(actions.slice(0, 9).map(function (a, i) {
       return [String(i + 1), C.truncate(a.task, 60), a.owner || '—', a.due || '—', a.status || '대기'];

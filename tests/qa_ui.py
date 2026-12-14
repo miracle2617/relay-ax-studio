@@ -283,6 +283,8 @@ def main():
         time.sleep(0.2)
         page.evaluate('() => RELAY_APP.buildAll()')
         time.sleep(0.3)
+        page.click('[data-act="doc-format"][data-v="minutes"]')
+        time.sleep(0.3)
         ck['minutes_mode'] = page.evaluate("() => !!document.querySelector('[data-act=\"download-md\"]') && !!RELAY_APP.state.doc.report.minutes")
         with page.expect_download(timeout=15000) as dl2:
             page.click('[data-act="download-md"]')
@@ -352,7 +354,7 @@ def main():
         wait_status(mp, r'완료', 30000, quiet=True)
         mp.click('[data-act="pane"][data-v="right"]')
         time.sleep(0.6)
-        ck['mobile_doc'] = mp.evaluate("() => !!document.querySelector('#docPreview .paper, #docPreview .slides, #docPreview .sheet-wrap')")
+        ck['mobile_doc'] = mp.evaluate("() => !!document.querySelector('#docPreview .paper, #docPreview .slides, #docPreview .sheet-wrap, #docPreview .mail')")
         shot(mp, '18-mobile-doc.png')
         ck['mobile_scroll_after'] = [mp.evaluate("() => document.documentElement.scrollWidth"), 390]
 

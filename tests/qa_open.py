@@ -29,14 +29,42 @@ def check_docx(path):
     return f'문단 {len(d.paragraphs)} · 표 {tables} · 글자 {len(text)}', None
 
 
+def _overlap(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    x = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    y = max(0, min(ay + ah, by + bh) - max(ay, by))
+    inter = x * y
+    small = min(aw * ah, bw * bh) or 1
+    return inter / small
+
+
 def check_pptx(path):
     prs = pypptx.Presentation(path)
-    n_shapes = sum(len(s.shapes) for s in prs.slides)
+    W, H = prs.slide_width, prs.slide_height
+    issues = []
+    n_shapes = 0
+    for i, slide in enumerate(prs.slides):
+        n_shapes += len(slide.shapes)
+        boxes = []
+        for sh in slide.shapes:
+            if sh.left is None or sh.top is None or sh.width is None or sh.height is None:
+                continue
+            if sh.left < -1000 or sh.top < -1000 or sh.left + sh.width > W + 1000 or sh.top + sh.height > H + 1000:
+                issues.append(f'슬라이드 {i + 1}: 도형이 경계를 벗어남({sh.name})')
+            if sh.has_text_frame and sh.text_frame.text.strip():
+                boxes.append((sh.name, sh.left, sh.top, sh.width, sh.height))
+        for a in range(len(boxes)):
+            for b in range(a + 1, len(boxes)):
+                if _overlap(boxes[a][1:], boxes[b][1:]) > 0.12:
+                    issues.append(f'슬라이드 {i + 1}: 텍스트 겹침({boxes[a][0]} ↔ {boxes[b][0]})')
     if len(prs.slides) < 2:
         return None, '슬라이드가 2장 미만'
     if n_shapes < 5:
         return None, '도형이 너무 적음'
-    return f'슬라이드 {len(prs.slides)} · 도형 {n_shapes}', None
+    if issues:
+        return None, ' / '.join(issues[:3])
+    return f'슬라이드 {len(prs.slides)} · 도형 {n_shapes} · 경계/겹침 0', None
 
 
 def check_xlsx(path):

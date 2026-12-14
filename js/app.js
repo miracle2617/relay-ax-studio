@@ -337,6 +337,14 @@
   }
 
   /* --------------------------------------------------------- render: flow */
+  var TIER_ORDER = ['fast', 'balanced', 'deep'];
+
+  function effectiveAccess(s) {
+    if (s.access) return s.access;
+    var inst = state.connectors.filter(function (c) { return c.catalogId === s.connector; })[0];
+    return (inst && inst.access) || 'write';
+  }
+
   function stepChips(s) {
     var chips = [];
     if (s.type === 'extract') {
@@ -347,21 +355,34 @@
     } else if (s.type === 'connector') {
       chips.push(['tag-a', s.connector + (s.action ? ' · ' + s.action : '')]);
       chips.push(['', s.method || 'POST']);
+      if (effectiveAccess(s) === 'read') chips.push(['tag-g', '읽기 전용']);
     } else if (s.type === 'document') {
       chips.push(['tag-strong', (s.formats || []).join(' / ').toUpperCase()]);
     } else if (s.type === 'gate') {
       chips.push(['tag-r', '승인 없이는 진행 안 됨']);
     }
-    var needApproval = needsApproval(s);
-    if (needApproval) chips.push([s.type === 'gate' ? 'tag-r' : 'tag-a', '승인 카드']);
+    if (s.when) {
+      var of = s.onFalse === 'stop' ? '중단' : (s.onFalse && s.onFalse !== 'skip' ? '이동 ' + s.onFalse : '건너뜀');
+      chips.push(['tag-v', '조건 ' + s.when.field + ' ' + (s.when.op || '==') + ' ' + s.when.value + ' · 불충족 ' + of]);
+    }
+    if (s.retry && s.retry.attempts > 1) chips.push(['tag-a', '재시도 ' + s.retry.attempts + '회']);
+    if (s.fallback) chips.push(['tag-a', '대체 ' + (typeof s.fallback === 'string' ? s.fallback : (s.fallback.connector || '경로'))]);
+    if (needsApproval(s)) chips.push(['tag-r', '승인 카드']);
+
     var html = chips.map(function (c) {
       return '<span class="tag ' + c[0] + '">' + esc(c[1]) + '</span>';
     }).join('');
-    /* 단계별 실행 권한 토글 — connector 단계는 전역과 별개로 정할 수 있다 */
+
+    /* 단계별 실행 권한 토글 */
     if (s.type === 'connector' && P.isExternalStep(s)) {
       var eff = s.ask === 'auto' ? '확인 없이' : s.ask === 'ask' ? '먼저 묻기' : '전역 따름';
       html += '<button class="tag tag-btn ' + (s.ask === 'auto' ? 'tag-g' : 'tag-r') + '" data-act="step-ask" data-step="' +
-        esc(s.id) + '" title="누를 때마다 전역 따름 → 먼저 묻기 → 확인 없이 순서로 바뀝니다">권한: ' + esc(eff) + '</button>';
+        esc(s.id) + '" title="누를 때마다 전역 따름 → 먼저 묻기 → 확인 없이">권한: ' + esc(eff) + '</button>';
+    }
+    /* 모델 티어 (AI 단계) */
+    if (s.type === 'ai') {
+      html += '<button class="tag tag-btn tag-v" data-act="tier" data-step="' + esc(s.id) +
+        '" title="모델 티어: 빠름 → 균형 → 정밀">티어: ' + esc((Relay.flow.TIERS[s.tier || 'balanced'] || {}).label || '균형') + '</button>';
     }
     return html;
   }
@@ -383,16 +404,59 @@
 
   var STATUS_TEXT = { idle: '대기', running: '실행 중', done: '완료', fail: '실패', wait: '승인 대기', skip: '건너뜀' };
 
+  function renderTrigger(wf) {
+    var t = wf.trigger || {};
+    var type = t.type || 'manual';
+    var kinds = [['manual', '수동'], ['webhook', '웹훅'], ['cron', '스케줄']];
+    var html = '<div class="trigger">' +
+      '<div class="trigger-top">' +
+      '<span class="node-type">' + icon('play') + 'TRIGGER</span>' +
+      '<div class="seg seg-xs" role="radiogroup" aria-label="트리거 유형">' +
+      kinds.map(function (k) {
+        return '<button class="seg-btn' + (type === k[0] ? ' is-on' : '') + '" data-act="trig" data-v="' + k[0] + '" role="radio" aria-checked="' + (type === k[0]) + '">' + k[1] + '</button>';
+      }).join('') + '</div>' +
+      '</div>';
+
+    if (type === 'webhook') {
+      var wh = t.webhook || {};
+      var sample = wh.sample && Object.keys(wh.sample).length ? JSON.stringify(wh.sample, null, 2) : '{\n  "order_id": "A-1029",\n  "amount": 1250000\n}';
+      html += '<div class="trigger-body">' +
+        '<div class="trigger-row"><span class="tag tag-b">POST</span><code class="mono">' + esc(wh.path || '/hooks/relay-workflow') + '</code>' +
+        '<span class="micro">수신 경로 · 실제 수신은 Pickle 예약/웹훅 릴레이가 담당합니다</span></div>' +
+        '<label class="micro" for="whPayload">테스트 페이로드 (JSON)</label>' +
+        '<textarea id="whPayload" class="trigger-input mono" rows="4" spellcheck="false">' + esc(sample) + '</textarea>' +
+        '<div class="trigger-row"><button class="btn btn-ghost btn-sm" data-act="wh-validate">' + icon('check') + '페이로드 검증</button>' +
+        '<span class="micro" id="whResult">실행하면 이 페이로드가 {{payload.field}} 로 바인딩됩니다.</span></div>' +
+        '</div>';
+    } else if (type === 'cron') {
+      var expr = t.cron || '0 9 * * 1';
+      var nexts = Relay.flow.cronNext(expr, 3);
+      html += '<div class="trigger-body">' +
+        '<div class="trigger-row"><label class="micro" for="cronExpr">cron (분 시 일 월 요일)</label>' +
+        '<input id="cronExpr" class="trigger-input mono" type="text" value="' + esc(expr) + '" spellcheck="false">' +
+        '<span class="pill">' + esc(Relay.flow.cronLabel(expr)) + '</span></div>' +
+        '<div class="trigger-row micro">다음 실행: ' + (nexts.length ? nexts.map(function (d) {
+          return C.fmtDate(d) + ' ' + C.pad2(d.getHours()) + ':' + C.pad2(d.getMinutes());
+        }).join(' · ') : 'cron 형식을 확인하세요') + '</div>' +
+        '<div class="trigger-note">브라우저는 닫혀 있으면 스스로 돌지 않습니다. 예약 실행은 Pickle 예약 작업(또는 서버 cron)으로 이 매니페스트를 호출하도록 연결하세요.</div>' +
+        '</div>';
+    } else {
+      html += '<div class="trigger-text">' + esc(t.input || '') + '</div>' +
+        '<div class="trigger-note">왼쪽 「업무 지시」를 고치면 이 트리거 입력이 바뀝니다.</div>';
+    }
+
+    var lim = Relay.flow.limitsOf(wf);
+    html += '<div class="trigger-foot"><span class="micro">실행 상한 ' + lim.maxTasks + '회 · ' + lim.maxRuntimeSec + '초</span>' +
+      '<span class="pill">' + (wf.permission === 'ask' ? '먼저 묻기' : '확인 없이 실행') + '</span></div>';
+    html += '</div>';
+    return html;
+  }
+
   function renderNodes() {
     var host = $('#flow');
     if (!host) return;
     var wf = state.workflow;
-    var html = '';
-    html += '<div class="trigger">' +
-      '<div class="trigger-top"><span class="node-type">' + icon('play') + 'TRIGGER · 수동 실행</span>' +
-      '<span class="pill">' + (wf.permission === 'ask' ? '먼저 묻기' : '확인 없이 실행') + '</span></div>' +
-      '<div class="trigger-text">' + esc(wf.trigger && wf.trigger.input || '') + '</div>' +
-      '</div>';
+    var html = renderTrigger(wf);
 
     (wf.steps || []).forEach(function (s, i) {
       var st = state.run.stepStates[s.id] || 'idle';
@@ -400,7 +464,7 @@
       var last = i === (wf.steps.length - 1);
       html += '<div class="node is-' + st + (last ? ' is-last' : '') + '" data-step="' + esc(s.id) + '">' +
         '<div class="node-rail"><div class="node-num">' + (i + 1) + '</div><div class="node-line"></div></div>' +
-        '<div class="node-card">' +
+        '<div class="node-card" data-act="inspect" data-step="' + esc(s.id) + '" tabindex="0" role="button" aria-label="' + esc(s.title) + ' 단계 데이터 보기">' +
         '<div class="node-head">' +
         '<div class="node-title-wrap"><span class="node-type">' + icon(typeInfo.icon) + esc(typeInfo.label) + '</span></div>' +
         '<span class="node-status"><span class="dot"></span>' + (STATUS_TEXT[st] || st) + '</span>' +
@@ -414,6 +478,47 @@
     });
 
     host.innerHTML = html;
+  }
+
+  /* ------------------------------------------------------ render: reasoning */
+  function renderContext() {
+    var stats = Relay.flow.kbStats();
+    var brain = Relay.flow.getBrain();
+    var c = $('#kbCount');
+    if (c) c.textContent = String(stats.docs);
+    var ks = $('#kbSummary');
+    if (ks) ks.textContent = stats.docs ? (stats.docs + '개 문서 · ' + stats.chunks + '조각') : '사내 규정 · 단가표를 등록';
+    var bs = $('#brainSummary');
+    if (bs) bs.textContent = [brain.company, brain.department, brain.author, brain.tone].filter(Boolean).join(' · ') || '회사 · 부서 · 서명 · 문체';
+  }
+
+  function renderReasoning() {
+    var host = $('#reasonList');
+    if (!host) return;
+    var ids = Object.keys(state.run.records || {});
+    if (!ids.length) {
+      host.innerHTML = '<div class="empty small">' + icon('ai', 'empty-ico') +
+        '<strong>아직 판단 기록이 없습니다</strong><p>실행하면 단계마다 <b>무엇을 왜 선택했는지</b>가 여기에 쌓입니다.</p></div>';
+      return;
+    }
+    var cnt = $('#tabReasonCount');
+    if (cnt) cnt.textContent = String(ids.length);
+    host.innerHTML = ids.map(function (id) {
+      var rec = state.run.records[id];
+      var step = (state.workflow.steps || []).filter(function (x) { return x.id === id; })[0] || {};
+      var r = rec.reasoning || {};
+      return '<article class="reason-card">' +
+        '<div class="reason-head"><span class="reason-num">' + esc(rec.no || '') + '</span>' +
+        '<strong>' + esc(step.title || id) + '</strong>' +
+        '<span class="reason-time">' + esc(rec.ms !== undefined ? rec.ms + 'ms' : '') + '</span></div>' +
+        '<div class="reason-chose">' + icon('check-circle') + esc(r.chose || '실행') + '</div>' +
+        '<ul class="reason-why">' + (r.why || []).map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>' +
+        ((r.alternatives && r.alternatives.length) ? '<div class="reason-alt"><span class="micro">검토한 대안</span> ' +
+          r.alternatives.map(function (a) { return '<span class="tag">' + esc(a) + '</span>'; }).join(' ') + '</div>' : '') +
+        ((rec.attempts && rec.attempts.length > 1) ? '<div class="reason-alt"><span class="micro">시도</span> ' +
+          rec.attempts.map(function (a) { return '<span class="tag tag-a">' + esc(a) + '</span>'; }).join(' ') + '</div>' : '') +
+        '</article>';
+    }).join('');
   }
 
   /* --------------------------------------------------------- render: yaml */
@@ -524,7 +629,7 @@
     var r = state.doc.report;
     if (!r) { host.innerHTML = ''; return; }
     var hasMinutes = !!(r.minutes && r.minutes.attendees);
-    var tabs = [['docx', 'Word'], ['xlsx', 'Excel'], ['pptx', 'PPT']].concat(hasMinutes ? [['minutes', '회의록']] : []);
+    var tabs = [['docx', 'Word'], ['xlsx', 'Excel'], ['pptx', 'PPT']].concat(hasMinutes ? [['minutes', '회의록']] : []).concat(r.email ? [['email', '메일']] : []);
     host.innerHTML = '<div class="doc-tabs">' + tabs.map(function (t) {
       return '<button class="doc-tab' + (state.doc.format === t[0] ? ' is-on' : '') + '" data-act="doc-format" data-v="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div>' +
@@ -543,7 +648,8 @@
         '<p>워크플로우를 실행하면 Excel · Word · PowerPoint 문서가 여기에 나타나고, 바로 고쳐서 다시 받을 수 있습니다.</p></div>';
       return;
     }
-    if (state.doc.format === 'xlsx') host.innerHTML = renderXlsxPreview(r);
+    if (state.doc.format === 'email') host.innerHTML = renderEmailPreview(r);
+    else if (state.doc.format === 'xlsx') host.innerHTML = renderXlsxPreview(r);
     else if (state.doc.format === 'pptx') host.innerHTML = target ? renderPptxPreview(r) : renderPptxCompact(r);
     else if (state.doc.format === 'minutes') host.innerHTML = renderMinutesPreview(r);
     else host.innerHTML = renderDocxPreview(r);
@@ -633,7 +739,7 @@
       '</div>');
 
     slides.push('<div class="slide"><div class="slide-eyebrow">SUMMARY · 핵심 요약</div>' +
-      '<div style="font-size:4.2cqw;font-weight:800;letter-spacing:-.02em;margin-top:1.4cqw">한눈에 보는 결과</div>' +
+      '<div style="font-size:4.2cqw;font-weight:800;letter-spacing:-.02em;margin-top:1.4cqw">한눈에 보는 결론</div>' +
       '<div class="slide-sub" style="margin-top:1.4cqw" contenteditable="true" spellcheck="false" data-path="subtitle">' + esc(r.lead || r.subtitle) + '</div>' +
       '<div class="slide-kpis">' + (r.kpis || []).slice(0, 4).map(function (k, i) {
         return '<div class="slide-kpi"><b contenteditable="true" spellcheck="false" data-path="kpis.' + i + '.value">' + esc(k.value) + '</b>' +
@@ -645,7 +751,7 @@
       if (s.table && s.table.rows && s.table.rows.length) {
         var rows = s.table.rows.slice(0, 8);
         slides.push('<div class="slide"><div class="slide-eyebrow">DATA · ' + esc(C.truncate(s.heading, 24)) + '</div>' +
-          '<div style="font-size:3.4cqw;font-weight:800;margin-top:1cqw" contenteditable="true" data-path="sections.' + si + '.heading">' + esc(s.heading) + '</div>' +
+          '<div style="font-size:3.2cqw;font-weight:800;margin-top:1cqw;line-height:1.2" contenteditable="true" data-path="sections.' + si + '.takeaway">' + esc(C.truncate(s.takeaway || s.heading, 60)) + '</div>' +
           '<table class="slide-table"><thead><tr>' + s.table.cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
           rows.map(function (row) {
             return '<tr>' + row.map(function (cell, ci) {
@@ -654,8 +760,8 @@
           }).join('') + '</tbody></table>' +
           '<div class="slide-foot"><span>RELAY AX STUDIO</span><span>' + (slides.length + 1) + '</span></div></div>');
       } else if (s.bullets && s.bullets.length) {
-        slides.push('<div class="slide"><div class="slide-eyebrow">INSIGHT · 해석</div>' +
-          '<div style="font-size:3.4cqw;font-weight:800;margin-top:1cqw">' + esc(s.heading) + '</div>' +
+        slides.push('<div class="slide"><div class="slide-eyebrow">INSIGHT · ' + esc(C.truncate(s.heading, 26)) + '</div>' +
+          '<div style="font-size:3.2cqw;font-weight:800;margin-top:1cqw;line-height:1.2">' + esc(C.truncate(s.takeaway || s.heading, 62)) + '</div>' +
           '<div class="slide-bullets">' + s.bullets.slice(0, 4).map(function (b, bi) {
             return '<div class="slide-bullet"><i>' + (bi + 1) + '</i><span>' + esc(b) + '</span></div>';
           }).join('') + '</div>' +
@@ -693,7 +799,7 @@
       if (s.table && s.table.rows && s.table.rows.length) {
         var max = 5;
         cards.push('<div class="slide-card"><div class="slide-card-top"><span class="slide-card-num">' + C.pad2(no) + '</span><span class="slide-card-key">DATA</span></div>' +
-          '<div class="slide-card-title">' + esc(s.heading) + '</div>' +
+          '<div class="slide-card-title">' + esc(C.truncate(s.takeaway || s.heading, 70)) + '</div>' +
           '<div class="slide-card-rows">' + s.table.rows.slice(0, max).map(function (row) {
             return '<div class="slide-card-row"><span>' + esc(row[0]) + '</span><b>' + esc(row[1] !== undefined ? row[1] : '') + '</b></div>';
           }).join('') + '</div>' +
@@ -701,7 +807,7 @@
           '</div>');
       } else if (s.bullets && s.bullets.length) {
         cards.push('<div class="slide-card"><div class="slide-card-top"><span class="slide-card-num">' + C.pad2(no) + '</span><span class="slide-card-key">INSIGHT</span></div>' +
-          '<div class="slide-card-title">' + esc(s.heading) + '</div>' +
+          '<div class="slide-card-title">' + esc(C.truncate(s.takeaway || s.heading, 70)) + '</div>' +
           '<ul class="slide-card-bullets">' + s.bullets.slice(0, 3).map(function (b, bi) {
             return '<li><i>' + (bi + 1) + '</i><span>' + esc(C.truncate(b, 110)) + '</span></li>';
           }).join('') + '</ul></div>');
@@ -802,6 +908,7 @@
           '<span class="badge">' + esc(c.auth === 'none' ? '인증 없음' : c.auth === 'bearer' ? 'Bearer' : c.auth === 'apikey' ? 'API Key' : 'Basic') + '</span>' +
           '<span class="badge">액션 ' + c.actions.length + '</span>' +
           (inst ? '<span class="badge badge-ok">' + esc(inst.mode === 'dry' ? '드라이런' : 'Live') + '</span>' : '') +
+          (inst ? '<span class="badge ' + (inst.access === 'read' ? 'badge-warn' : '') + '">' + (inst.access === 'read' ? '읽기 전용' : '읽기+쓰기') + '</span>' : '') +
           '</div>' +
           '<div class="conn-note">' + esc(c.summary) + (c.note ? ' — ' + esc(c.note) : '') + '</div>' +
           '<div class="conn-acts">' + c.actions.map(function (a) {
@@ -824,6 +931,8 @@
     renderNodes();
     renderYaml(false);
     renderLog();
+    renderReasoning();
+    renderContext();
     renderRunBar();
     renderDocToolbar();
     renderDocPreview();
@@ -928,12 +1037,13 @@
   /* ------------------------------------------------------------------ run */
   function resetRun(quiet) {
     state.run = {
-      status: 'idle', logs: quiet ? [] : state.run.logs, stepStates: {}, outputs: {},
-      current: null, pending: null, report: null, ctx: null, abort: false, startedAt: null
+      status: 'idle', logs: quiet ? [] : state.run.logs, stepStates: {}, outputs: {}, records: {},
+      current: null, pending: null, report: null, ctx: null, abort: false, startedAt: null, tasks: 0
     };
     state.sessionGrants = {};
     renderNodes();
     renderRunBar();
+    renderReasoning();
     if (quiet) { renderLog(); var c = $('#tabLogCount'); if (c) c.textContent = '0'; }
   }
 
@@ -953,6 +1063,7 @@
     } else if (step.method) {
       inst = Object.assign({}, inst, { method: step.method });
     }
+    if (step.access) inst = Object.assign({}, inst, { access: step.access });
     return inst;
   }
 
@@ -961,57 +1072,154 @@
     renderNodes();
   }
 
+  function ctxVars(ctx) {
+    var wf = ctx.workflow;
+    var v = {
+      input: (wf.trigger && wf.trigger.input) || '',
+      prompt: (wf.trigger && wf.trigger.input) || '',
+      today: C.fmtDate(new Date()),
+      title: wf.title,
+      owner: wf.owner,
+      payload: ctx.payload || {},
+      brain: ctx.brain || {},
+      kb: { count: (ctx.kbHits || []).length, docs: (ctx.kbHits || []).map(function (h) { return h.doc; }) },
+      metrics: (ctx.report && ctx.report.metrics) || {},
+      steps: ctx.steps || {},
+      document: { summary: (ctx.report && (ctx.report.lead || ctx.report.title)) || '' }
+    };
+    (wf.steps || []).forEach(function (st, idx) {
+      var rec = (ctx.steps || {})[st.id];
+      if (rec) {
+        v['step' + (idx + 1)] = rec;
+        if (!v[st.id]) v[st.id] = rec;
+      }
+    });
+    return v;
+  }
+
+  function reason(stepId, o) {
+    var rec = state.run.records[stepId] || (state.run.records[stepId] = {});
+    rec.reasoning = Relay.flow.makeReasoning(o);
+    renderReasoning();
+  }
+
+  function safeJson(v) {
+    try {
+      return JSON.parse(JSON.stringify(v, function (k, val) {
+        if (typeof val === 'string' && val.length > 1200) return C.truncate(val, 1200);
+        return val;
+      }));
+    } catch (e) { return { error: '직렬화 실패' }; }
+  }
+
   async function execStep(s, ctx, index, total) {
+    var started = Date.now();
+    var rec = state.run.records[s.id] || (state.run.records[s.id] = {});
+    rec.no = (index + 1) + '/' + total;
+    rec.input = safeJson(ctxVars(ctx));
+
     state.run.stepStates[s.id] = 'running';
     state.run.current = s.id;
     state.run.currentTitle = s.title;
     renderNodes();
     renderRunBar();
-    await sleep(220);
+    await sleep(180);
 
+    try {
+      var out = await execStepInner(s, ctx, index, total, rec);
+      rec.ms = Date.now() - started;
+      return out;
+    } catch (e) {
+      rec.ms = Date.now() - started;
+      state.run.stepStates[s.id] = 'fail';
+      log('err', s.title + ' — 예외: ' + (e && e.message ? e.message : e));
+      if (global.console && console.error) console.error(e);
+      return { halt: 'failed' };
+    }
+  }
+
+  async function execStepInner(s, ctx, index, total, rec) {
     if (s.type === 'extract') {
       var files = ctx.files;
       if (!files.length) {
         state.run.stepStates[s.id] = 'done';
         stepOutput(s.id, '첨부 없음 — 수치 계산을 건너뜁니다. (스마트 엔진은 없는 숫자를 만들지 않습니다)');
         log('warn', '데이터 추출 — 첨부 파일이 없습니다');
+        reason(s.id, {
+          chose: '첨부 없이 구조만 생성',
+          why: ['첨부 파일 0개 — 계산할 표가 없습니다.', '없는 숫자를 만들지 않는 규칙에 따라 수치 없이 진행합니다.'],
+          alternatives: ['파일 첨부 후 다시 실행', 'API 조회 단계로 교체']
+        });
+        ctx.steps[s.id] = { output: '', rows: 0, tables: 0 };
         return;
       }
       var tableCount = files.filter(function (f) { return f.table; }).length;
       var rowCount = files.reduce(function (a, f) { return a + (f.table ? f.table.rows.length : 0); }, 0);
+      var sheetCount = files.reduce(function (a, f) { return a + ((f.tables && f.tables.length) || 1); }, 0);
       state.run.stepStates[s.id] = 'done';
       stepOutput(s.id, files.map(function (f) {
         var sheetInfo = f.tables && f.tables.length > 1 ? ' (시트 ' + f.tables.length + '개)' : '';
         return '· ' + f.name + (f.table ? sheetInfo + ' — ' + f.table.rows.length + '행 × ' + f.table.headers.length + '열' : ' — 텍스트 ' + f.notes.length + '줄');
       }).join('\n'));
       log('ok', '데이터 추출 — 파일 ' + files.length + '개, 표 ' + tableCount + '개, ' + C.fmtNum(rowCount) + '행 파싱');
+      ctx.steps[s.id] = { output: 'files:' + files.length + ' rows:' + rowCount, rows: rowCount, tables: tableCount, sheets: sheetCount };
+      reason(s.id, {
+        chose: '첨부 ' + files.length + '개 · 표 ' + tableCount + '개 · ' + C.fmtNum(rowCount) + '행 사용',
+        why: [
+          files.map(function (f) { return f.name; }).join(', ') + ' 를 읽었습니다.',
+          '숫자 열이 있는 표 ' + tableCount + '개를 찾았고, 행이 가장 많은 표를 기준으로 분석합니다.',
+          fs_sheetNote(files)
+        ],
+        alternatives: ['텍스트 메모만 사용', 'API 조회로 대체']
+      });
       return;
     }
 
     if (s.type === 'ai') {
-      if (!ctx.report) ctx.report = Relay.engine.build(state.workflow.kind, ctx);
+      var tier = Relay.flow.tierOf(s);
       var useLive = state.llm.provider !== 'smart' && state.llm.hasKey;
+      ctx.tier = s.tier || 'balanced';
+      state.run.tasks += 1;
+      if (!ctx.report) ctx.report = Relay.engine.build(state.workflow.kind, ctx);
       if (useLive) {
-        log('ai', 'Live AI 호출 — ' + state.llm.provider + ' / ' + (state.llm.model || '기본 모델'));
+        log('ai', 'Live AI 호출 — ' + state.llm.provider + ' / ' + (state.llm.model || tier[state.llm.provider] || '기본 모델'));
         var enriched = await Relay.engine.llmEnrich(ctx, ctx.report, {
-          provider: state.llm.provider, baseUrl: state.llm.baseUrl, model: state.llm.model, key: state.vault.llm
+          provider: state.llm.provider, baseUrl: state.llm.baseUrl, model: state.llm.model || tier[state.llm.provider], key: state.vault.llm
         });
         if (enriched.ok) {
           ctx.report = enriched.report;
           log('ok', 'Live AI 응답 반영 — HTTP ' + (enriched.report.llm && enriched.report.llm.status) + ' · ' + (enriched.report.llm && enriched.report.llm.ms) + 'ms');
         } else {
           log('err', 'Live AI 실패 — 스마트 엔진 결과로 계속합니다', (enriched.error && (enriched.error.message || '')) + (enriched.error && enriched.error.hint ? '\n힌트: ' + enriched.error.hint : ''));
-          stepOutput(s.id, 'Live AI 호출 실패: ' + ((enriched.error && enriched.error.message) || '알 수 없는 오류') + '\n스마트 엔진 결과로 대체했습니다.', true);
         }
       }
       state.run.report = ctx.report;
       state.doc.report = ctx.report;
       state.run.stepStates[s.id] = 'done';
       if (!state.run.outputs[s.id]) {
-        stepOutput(s.id, '섹션 ' + ctx.report.sections.length + '개 · KPI ' + ctx.report.kpis.length + '개\n' +
+        stepOutput(s.id, '섹션 ' + ctx.report.sections.length + '개 · KPI ' + ctx.report.kpis.length + '개 · 티어 ' + tier.label + '\n' +
           ctx.report.kpis.map(function (k) { return '· ' + k.label + ' ' + k.value; }).join('\n'));
       }
-      log('ok', '분석 완료 — 섹션 ' + ctx.report.sections.length + ' · KPI ' + ctx.report.kpis.length);
+      log('ok', '분석 완료 — 섹션 ' + ctx.report.sections.length + ' · KPI ' + ctx.report.kpis.length + ' · 티어 ' + tier.label);
+      ctx.steps[s.id] = {
+        output: ctx.report.lead || ctx.report.title,
+        kpis: ctx.report.kpis,
+        sections: ctx.report.sections.length,
+        tier: s.tier || 'balanced'
+      };
+      reason(s.id, {
+        chose: (useLive ? 'Live AI(' + state.llm.provider + ')' : '스마트 내장 엔진') + ' · 티어 ' + tier.label,
+        why: [
+          useLive ? (state.llm.model || tier[state.llm.provider] || '기본 모델') + ' 로 문장을 다듬고, 수치는 스마트 엔진 계산값을 유지합니다.' : tier.desc + ' — 키 없이 로컬에서 계산합니다.',
+          '첨부 표에서 ' + ((ctx.files || []).length ? '실제 수치를 계산해' : '데이터가 없어 수치 없이') + ' ' + ctx.report.sections.length + '개 섹션을 구성했습니다.',
+          (ctx.kbHits && ctx.kbHits.length) ? '지식베이스 ' + ctx.kbHits.length + '조각(' + (function () {
+            var names = [];
+            ctx.kbHits.forEach(function (h) { if (names.indexOf(h.doc) < 0) names.push(h.doc); });
+            return names.join(', ');
+          })() + ')을 인용했습니다.' : '지식베이스 인용 없음(등록 문서 0건 또는 관련도 낮음).'
+        ],
+        alternatives: ['Live AI 전환', '티어 변경(빠름/정밀)', '지식베이스 문서 추가']
+      });
       return;
     }
 
@@ -1020,13 +1228,14 @@
         state.run.stepStates[s.id] = 'done';
         stepOutput(s.id, '확인 없이 실행 설정 → 게이트 통과 (로그에 기록됨)');
         log('warn', '승인 게이트 — 「확인 없이 실행」 설정으로 통과: ' + s.title);
+        reason(s.id, { chose: '게이트 자동 통과', why: ['실행 권한이 「확인 없이 실행」입니다.'], alternatives: ['먼저 묻기로 전환'] });
         return;
       }
       var g = await askApproval({
         kind: 'gate', step: s,
         title: s.title,
         target: [['게이트', s.title], ['워크플로우', state.workflow.title]],
-        payload: (ctx.report ? (ctx.report.title + '\n' + (ctx.report.lead || ctx.report.subtitle || '') + '\n\n' +
+        payload: (ctx.report ? (ctx.report.title + '\n' + (ctx.report.lead || '') + '\n\n' +
           (ctx.report.sections || []).slice(0, 3).map(function (x) { return '· ' + x.heading; }).join('\n')) : '산출물 초안'),
         note: s.detail || '승인하면 다음 단계로 진행합니다.'
       });
@@ -1040,41 +1249,49 @@
       state.run.stepStates[s.id] = 'done';
       stepOutput(s.id, '승인됨 · ' + C.fmtDateTime(new Date()) + (g === 'session' ? ' (이 세션 동안 허락)' : ''));
       log('approve', '승인 — ' + s.title + (g === 'session' ? ' · 세션 동안 허락' : ''));
+      reason(s.id, { chose: '사용자 승인 후 진행', why: ['외부로 나가는 단계라 「먼저 묻기」가 적용됐습니다.', g === 'session' ? '이번 세션 동안 같은 단계는 다시 묻지 않습니다.' : '이번 1회만 허락받았습니다.'], alternatives: ['거절'] });
       return;
     }
 
     if (s.type === 'connector') {
       var inst = findConnector(s);
-      var prev = state.run.outputs[state.workflow.steps[index - 1] ? state.workflow.steps[index - 1].id : ''] ;
-      var vars = {
-        prev: { output: (prev && prev.text) || (state.run.report && state.run.report.title) || state.workflow.title },
-        input: state.workflow.trigger.input,
-        prompt: state.workflow.trigger.input,
-        today: C.fmtDate(new Date()),
-        document: { summary: (state.run.report && (state.run.report.lead || state.run.report.title)) || '' },
-        title: state.workflow.title,
-        body: (state.run.report && state.run.report.lead) || state.workflow.description,
-        text: (prev && prev.text) || (state.run.report && state.run.report.title) || state.workflow.title,
-        owner: state.workflow.owner,
-        repo: 'relay-ax-studio', owner_repo: 'miracle2617'
-      };
-      // payload 의 값도 변수로 노출 (channel, to, subject …) — 템플릿은 먼저 렌더해서 넣는다
+      var vars = ctxVars(ctx);
+      var prev = state.run.outputs[state.workflow.steps[index - 1] ? state.workflow.steps[index - 1].id : ''];
+      vars.prev = { output: (prev && prev.text) || (ctx.report && ctx.report.title) || state.workflow.title };
+      vars.document = { summary: (ctx.report && (ctx.report.lead || ctx.report.title)) || '' };
+      vars.text = (prev && prev.text) || (ctx.report && ctx.report.title) || state.workflow.title;
+      vars.body = (ctx.report && ctx.report.lead) || state.workflow.description;
+      vars.subject = state.workflow.title;
+      vars.owner_repo = 'miracle2617';
+      vars.repo = 'relay-ax-studio';
       Object.keys(s.payload || {}).forEach(function (k) {
         vars[k] = Relay.connectors.tplRender(String(s.payload[k]), vars).text;
       });
-      if (s.payload && s.payload.subject === undefined && vars.subject === undefined) vars.subject = state.workflow.title;
-      if (s.payload && s.payload.to && String(s.payload.to).indexOf('{{') === 0) {
-        vars.to = vars.to || '';
-      }
       if (s.connector === 'gmail' && s.action === 'messages.send') {
         vars.raw = Relay.connectors.buildRawEmail({
           to: vars.to || '', subject: vars.subject || state.workflow.title, body: vars.body || vars.text || ''
         });
       }
 
+      /* ── 가드레일 ── */
+      var gr = Relay.flow.guardrail(inst, s.method || inst.method);
+      if (!gr.allowed) {
+        state.run.stepStates[s.id] = 'fail';
+        stepOutput(s.id, gr.reason, true);
+        log('err', '가드레일 차단 — ' + inst.name, gr.reason);
+        reason(s.id, {
+          chose: '쓰기 차단',
+          why: [gr.reason, '커넥터 권한을 「읽기+쓰기」로 바꾸면 실행할 수 있습니다.'],
+          alternatives: ['커넥터 권한 변경', '드라이런으로 요청만 확인']
+        });
+        return { halt: 'blocked' };
+      }
+
       var req = Relay.connectors.buildRequest(inst, vars);
       var external = P.isExternalStep(s);
       var mode = !hasCredentials(inst) ? 'dry' : (inst.mode || 'live');
+      var attempts = (s.retry && s.retry.attempts) || 1;
+      var fbLabel = s.fallback ? (typeof s.fallback === 'string' ? s.fallback : s.fallback.connector) : '';
 
       if (external && needsApproval(s)) {
         var verdict = await askApproval({
@@ -1085,7 +1302,9 @@
             ['대상', inst.name + ' · ' + (s.action || '')],
             ['방식', (s.method || 'POST') + ' ' + hostOf(req.url)],
             ['수신', vars.channel || vars.to || vars.webhookUrl || '(템플릿 참조)'],
-            ['모드', mode === 'dry' ? '드라이런 (전송 안 됨)' : '실제 전송']
+            ['모드', mode === 'dry' ? '드라이런 (전송 안 됨)' : '실제 전송'],
+            ['가드레일', gr.reason],
+            ['재시도', attempts > 1 ? attempts + '회 (실패 시 ' + (fbLabel || '중단') + ')' : '없음']
           ],
           payload: req.body || req.url,
           missing: req.missing,
@@ -1103,12 +1322,57 @@
         log('approve', '승인 — ' + inst.name + ' · ' + (s.action || '') + (verdict === 'session' ? ' · 세션 동안 허락' : ''));
       }
 
-      var res;
-      try {
-        res = await Relay.connectors.execute(inst, vars, { mode: mode });
-      } catch (e) {
-        res = { kind: 'error', ok: false, sent: false, message: '실행 중 예외: ' + (e && e.message) };
+      /* ── 재시도 + 대체 경로 ── */
+      var res = null;
+      var tries = [];
+      for (var a = 1; a <= attempts; a++) {
+        state.run.tasks += 1;
+        if (state.run.tasks > Relay.flow.limitsOf(state.workflow).maxTasks) {
+          var cap = Relay.flow.limitsOf(state.workflow).maxTasks;
+          res = { ok: false, kind: 'limit', message: '실행 상한(' + cap + '회)을 넘었습니다.' };
+          log('err', '실행 상한 초과 — 태스크 ' + state.run.tasks + '회 / 상한 ' + cap + '회. 실행을 중단합니다.');
+          break;
+        }
+        try {
+          res = await Relay.connectors.execute(inst, vars, { mode: mode });
+        } catch (e) {
+          res = { kind: 'error', ok: false, sent: false, message: '실행 예외: ' + (e && e.message) };
+        }
+        tries.push(a + '회차 ' + (res.status ? 'HTTP ' + res.status : res.kind));
+        var retriable = res.kind === 'timeout' || res.kind === 'blocked' || res.kind === 'api-error' || res.status === 429 || (res.status >= 500);
+        if (res.ok || res.kind === 'dry' || !retriable || a === attempts) break;
+        log('warn', '재시도 ' + (a + 1) + '/' + attempts + ' — ' + inst.name, res.message);
+        await sleep((s.retry && s.retry.delay_ms) || 400);
       }
+
+      if (!res.ok && res.kind !== 'dry' && s.fallback) {
+        if (s.fallback === 'skip') {
+          state.run.stepStates[s.id] = 'skip';
+          stepOutput(s.id, '실패 → 대체 경로(skip): 건너뜁니다.\n' + res.message, true);
+          log('warn', '대체 경로 — skip (' + inst.name + ')');
+        } else if (s.fallback === 'stop' || s.fallback === 'draft') {
+          state.run.stepStates[s.id] = 'fail';
+          stepOutput(s.id, '실패 → ' + (s.fallback === 'draft' ? '초안만 남기고 중단' : '중단') + '.\n' + res.message, true);
+          log(s.fallback === 'draft' ? 'warn' : 'err', '대체 경로 — ' + s.fallback + ' (' + inst.name + ')');
+          if (s.fallback === 'draft') return { halt: 'draft' };
+          return { halt: 'failed' };
+        } else {
+          var fbInst = Relay.flow.getPath({ 'x': null }, 'x') ? null : null;
+          var fbCatalog = s.fallback.connector;
+          var fbAction = s.fallback.action || '';
+          var fb = state.connectors.filter(function (c) { return c.catalogId === fbCatalog; })[0] ||
+            Relay.connectors.instanceFrom(fbCatalog, fbAction || undefined);
+          log('warn', '대체 경로 실행 — ' + (fb.name || fbCatalog) + ' · ' + (fb.actionId || fbAction), res.message);
+          state.run.tasks += 1;
+          try {
+            res = await Relay.connectors.execute(fb, vars, { mode: hasCredentials(fb) ? (fb.mode || 'live') : 'dry' });
+            tries.push('대체 ' + (fb.name || fbCatalog) + ' ' + (res.status ? 'HTTP ' + res.status : res.kind));
+          } catch (e2) {
+            res = { ok: false, kind: 'error', message: '대체 경로 실패: ' + e2.message };
+          }
+        }
+      }
+
       state.run.stepStates[s.id] = res.ok ? 'done' : (res.kind === 'dry' ? 'done' : 'fail');
       var lines = [];
       lines.push((res.sent ? '전송됨 · ' : '전송 안 됨 · ') + (res.status ? 'HTTP ' + res.status : res.kind));
@@ -1119,6 +1383,20 @@
       log(res.ok ? (res.kind === 'dry' ? 'warn' : 'ok') : 'err',
         (res.kind === 'dry' ? '드라이런' : res.sent ? '전송' : '전송 안 됨') + ' — ' + inst.name + ' · ' + (s.action || ''),
         res.message + (res.request ? '\n' + res.request.method + ' ' + res.request.url : ''));
+
+      ctx.steps[s.id] = { output: res.message, status: res.status || null, kind: res.kind, sent: !!res.sent };
+      rec.attempts = tries;
+      reason(s.id, {
+        chose: (res.kind === 'dry' ? '드라이런' : res.ok ? '전송/호출 성공' : '실패 처리') + ' — ' + inst.name + ' · ' + (s.action || ''),
+        why: [
+          '워크플로우가 이 단계에 ' + inst.name + ' 커넥터를 지정했습니다(' + (s.method || 'POST') + ' ' + hostOf(req.url) + ').',
+          mode === 'dry' ? '자격증명이 없어 실제 전송 없이 요청만 조립했습니다.' : '자격증명이 있어 실제로 호출했습니다.',
+          gr.reason,
+          attempts > 1 ? '실패에 대비해 최대 ' + attempts + '회 재시도' + (fbLabel ? ' 후 ' + fbLabel + ' 로 대체' : '') + '하도록 설정돼 있습니다.' : '재시도 설정 없음.'
+        ],
+        alternatives: ['커넥터 권한 변경', '드라이런으로 확인', '대체 경로 지정']
+      });
+      if (res.kind === 'limit') return { halt: 'failed' };
       return;
     }
 
@@ -1127,7 +1405,7 @@
       state.doc.report = ctx.report;
       state.doc.edited = false;
       var fmts = s.formats || ['docx'];
-      state.doc.format = fmts.indexOf('minutes') >= 0 && ctx.report.minutes ? 'minutes' : fmts[0];
+      state.doc.format = preferFormat(fmts, ctx.report);
       buildSizes(ctx.report, fmts);
       state.run.stepStates[s.id] = 'done';
       stepOutput(s.id, fmts.map(function (f) {
@@ -1137,12 +1415,33 @@
       renderDocPreview();
       switchRightTab('doc');
       log('doc', '문서 생성 — ' + fmts.join(' · ') + ' (' + (state.doc.sizes[fmts[0]] ? C.bytesToSize(state.doc.sizes[fmts[0]]) : '생성 완료') + ')');
+      ctx.steps[s.id] = { output: fmts.join(','), formats: fmts };
+      reason(s.id, {
+        chose: fmts.map(function (f) { return f.toUpperCase(); }).join(' · ') + ' 생성',
+        why: ['워크플로우가 요구한 산출물 형식입니다.', '표·수치는 앞 단계에서 계산한 값을 그대로 사용합니다.', '미리보기에서 고친 내용은 다운로드 파일에 그대로 반영됩니다.'],
+        alternatives: ['다른 형식으로 추가 내보내기']
+      });
       return;
     }
   }
 
+  function fs_sheetNote(files) {
+    var multi = files.filter(function (f) { return f.tables && f.tables.length > 1; });
+    if (!multi.length) return '시트가 하나뿐이라 그 표를 그대로 사용합니다.';
+    return multi.map(function (f) { return f.name + ' 은 시트 ' + f.tables.length + '개'; }).join(', ') + ' — 숫자 열이 가장 많은 시트를 기준으로 분석합니다.';
+  }
+
   function hostOf(url) {
     try { return new URL(url).host; } catch (e) { return C.truncate(url, 40); }
+  }
+
+  /* 화면에 먼저 보여줄 형식: 문서(Word) → Excel → PPT → 메일 → 회의록 */
+  function preferFormat(fmts, report) {
+    var order = ['docx', 'xlsx', 'pptx', 'email', 'minutes'];
+    for (var i = 0; i < order.length; i++) {
+      if (fmts.indexOf(order[i]) >= 0 && !(order[i] === 'minutes' && !(report && report.minutes))) return order[i];
+    }
+    return fmts[0] || 'docx';
   }
 
   function buildSizes(report, fmts) {
@@ -1153,12 +1452,25 @@
         else if (f === 'docx') sizes.docx = Relay.docx.build(report).length;
         else if (f === 'pptx') sizes.pptx = Relay.pptx.build(report).length;
         else if (f === 'minutes') sizes.minutes = minutesMarkdown(report).length;
+        else if (f === 'email') sizes.email = (report.email ? report.email.body.length : 0);
       } catch (e) {
         sizes[f] = 0;
         log('err', f.toUpperCase() + ' 생성 실패', e && e.message);
       }
     });
     state.doc.sizes = sizes;
+  }
+
+  function triggerPayload() {
+    var t = state.workflow.trigger || {};
+    if (t.type !== 'webhook') return {};
+    var parsed = Relay.flow.parsePayload(JSON.stringify((t.webhook && t.webhook.sample) || {}));
+    return parsed.ok ? parsed.value : {};
+  }
+
+  function tierOfWorkflow(wf) {
+    var ai = (wf.steps || []).filter(function (s) { return s.type === 'ai'; })[0];
+    return (ai && ai.tier) || 'balanced';
   }
 
   async function runWorkflow() {
@@ -1173,34 +1485,87 @@
     resetRun(true);
     state.run.status = 'running';
     state.run.startedAt = new Date();
-    state.run.stepStates = {};
+    state.run.tasks = 0;
     renderRunBar();
     renderNodes();
-    log('info', '실행 시작 — ' + wf.title + ' · ' + wf.steps.length + '단계 · 권한 ' + (wf.permission === 'ask' ? '먼저 묻기' : '확인 없이 실행'));
+    var lim = Relay.flow.limitsOf(wf);
+    log('info', '실행 시작 — ' + wf.title + ' · ' + wf.steps.length + '단계 · 권한 ' +
+      (wf.permission === 'ask' ? '먼저 묻기' : '확인 없이 실행') + ' · 트리거 ' + (wf.trigger.type || 'manual') +
+      ' · 상한 ' + lim.maxTasks + '회/' + lim.maxRuntimeSec + '초');
 
     var ctx = Relay.engine.prepareContext(wf, state.attachments);
+    ctx.brain = Relay.flow.getBrain();
+    ctx.payload = triggerPayload();
+    ctx.steps = {};
+    ctx.tier = tierOfWorkflow(wf);
+    var kbQuery = [wf.trigger.input, wf.title, state.attachments.map(function (f) { return f.name; }).join(' ')].join(' ');
+    ctx.kbHits = Relay.flow.kbSearch(kbQuery, 3);
     state.run.ctx = ctx;
+    if (ctx.kbHits.length) log('kb', '지식베이스 검색 — ' + ctx.kbHits.length + '조각 인용 (' + ctx.kbHits.map(function (h) { return h.doc; }).join(', ') + ')');
 
     try {
-      for (var i = 0; i < wf.steps.length; i++) {
-        if (state.run.abort) {
-          state.run.status = 'idle';
-          log('warn', '사용자가 중단했습니다.');
-          break;
+      var idx = 0;
+      var hops = 0;
+      while (idx < wf.steps.length) {
+        hops += 1;
+        if (hops > lim.maxSteps) { state.run.status = 'failed'; log('err', '단계 이동 상한(' + lim.maxSteps + ')을 넘어 중단했습니다.'); break; }
+        if (state.run.abort) { state.run.status = 'idle'; log('warn', '사용자가 중단했습니다.'); break; }
+        var elapsed = (Date.now() - state.run.startedAt.getTime()) / 1000;
+        if (elapsed > lim.maxRuntimeSec) { state.run.status = 'failed'; log('err', '실행 시간 상한(' + lim.maxRuntimeSec + '초)을 넘어 중단했습니다.'); break; }
+        if (state.run.tasks > lim.maxTasks) { state.run.status = 'failed'; log('err', '실행 상한(' + lim.maxTasks + '회)을 넘어 중단했습니다.'); break; }
+
+        var s = wf.steps[idx];
+
+        /* ── 조건 분기(Router) ── */
+        if (s.when) {
+          var ev = Relay.flow.evalWhen(s.when, ctxVars(ctx));
+          var recW = state.run.records[s.id] || (state.run.records[s.id] = {});
+          recW.no = (idx + 1) + '/' + wf.steps.length;
+          recW.reasoning = Relay.flow.makeReasoning({
+            chose: ev.ok ? '조건 충족 → 실행' : '조건 불충족 → ' + (s.onFalse === 'stop' ? '중단' : (s.onFalse !== 'skip' ? s.onFalse + ' 로 이동' : '건너뜀')),
+            why: [
+              '조건식: ' + s.when.field + ' ' + (s.when.op || '==') + ' ' + s.when.value,
+              '실제 값: ' + (ev.left === undefined ? '(없음)' : JSON.stringify(ev.left)),
+              ev.missing ? '값을 찾지 못해 거짓으로 판정했습니다.' : '판정 결과: ' + (ev.ok ? '참' : '거짓')
+            ],
+            alternatives: ['조건식 변경은 relay.yaml 에서']
+          });
+          log(ev.ok ? 'ok' : 'warn', '조건 분기 — ' + s.title + ' · ' + s.when.field + ' ' + (s.when.op || '==') + ' ' + s.when.value + ' → ' + (ev.ok ? '실행' : '불충족'));
+          renderReasoning();
+          if (!ev.ok) {
+            state.run.stepStates[s.id] = 'skip';
+            stepOutput(s.id, '조건 불충족 — ' + ev.label, true);
+            if (s.onFalse === 'stop') { log('warn', '조건 불충족 → 실행 중단'); state.run.status = 'idle'; break; }
+            if (s.onFalse && ['skip', 'stop'].indexOf(s.onFalse) < 0) {
+              var target = -1;
+              wf.steps.forEach(function (x, xi) { if (x.id === s.onFalse) target = xi; });
+              if (target > idx) { log('warn', '조건 불충족 → ' + target + '번 단계로 이동'); idx = target; continue; }
+              log('warn', '조건 불충족 → 이동 대상이 뒤에 없어 건너뜁니다.');
+            }
+            idx += 1;
+            continue;
+          }
         }
-        var s = wf.steps[i];
-        var out = await execStep(s, ctx, i, wf.steps.length);
+
+        var out = await execStep(s, ctx, idx, wf.steps.length);
         if (out && out.halt) {
-          state.run.status = out.halt === 'denied' ? 'denied' : 'failed';
+          if (out.halt === 'draft') {
+            state.run.status = 'idle';
+            log('warn', '초안 단계에서 멈췄습니다 — 산출물은 생성되지 않았습니다.');
+          } else {
+            state.run.status = out.halt === 'denied' ? 'denied' : 'failed';
+          }
           renderRunBar();
           return;
         }
+        idx += 1;
       }
       if (!state.run.abort && state.run.status === 'running') {
         state.run.status = 'done';
         state.run.current = null;
         state.run.currentTitle = '';
-        log('ok', '실행 완료 — ' + C.fmtDateTime(new Date()) + ' · 산출물 ' + Object.keys(state.doc.sizes).map(function (k) { return k.toUpperCase(); }).join('/'));
+        log('ok', '실행 완료 — ' + C.fmtDateTime(new Date()) + ' · 태스크 ' + state.run.tasks + '회 · 산출물 ' +
+          Object.keys(state.doc.sizes).filter(function (k) { return k !== 'minutes'; }).map(function (k) { return k.toUpperCase(); }).join('/'));
         toast('산출물이 준비되었습니다.', 'ok');
       }
     } catch (e) {
@@ -1212,7 +1577,7 @@
       state.run.abort = false;
       renderRunBar();
       renderNodes();
-      if (state.run.status === 'idle') renderRunBar();
+      renderReasoning();
     }
   }
 
@@ -1396,6 +1761,10 @@
       '<option value="live"' + (inst.mode !== 'dry' ? ' selected' : '') + '>Live — 실제 전송</option>' +
       '<option value="dry"' + (inst.mode === 'dry' ? ' selected' : '') + '>드라이런 — 요청만 조립</option>' +
       '</select></div></div>' +
+      '<div class="field"><label for="cnAccess">가드레일</label><select id="cnAccess">' +
+      '<option value="write"' + ((inst.access || 'write') !== 'read' ? ' selected' : '') + '>읽기 + 쓰기 — 조회와 발송 모두 허용</option>' +
+      '<option value="read"' + (inst.access === 'read' ? ' selected' : '') + '>읽기 전용 — 쓰기/발송 시도 시 자동 차단</option>' +
+      '</select><p class="field-help">읽기 전용으로 두면 이 커넥터로 POST/PUT/PATCH/DELETE 를 보내는 단계가 실행 전에 차단됩니다.</p></div>' +
       '<div class="field-row">' +
       '<div class="field"><label for="cnMethod">Method</label><select id="cnMethod">' +
       ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(function (m) {
@@ -1444,6 +1813,7 @@
     return Object.assign({}, draft, {
       name: ($('#cnName') || {}).value || draft.name,
       mode: ($('#cnMode') || {}).value || 'live',
+      access: ($('#cnAccess') || {}).value || 'write',
       method: ($('#cnMethod') || {}).value || 'POST',
       url: (($('#cnUrl') || {}).value || '').trim(),
       headers: headers,
@@ -1499,6 +1869,258 @@
     log('ok', '커넥터 저장 — ' + inst.name + ' · ' + inst.method + ' ' + C.truncate(inst.url, 60));
   }
 
+  /* --------------------------------------------------------- inspector */
+  function openInspector(stepId) {
+    var step = (state.workflow.steps || []).filter(function (x) { return x.id === stepId; })[0];
+    if (!step) return;
+    var rec = state.run.records[stepId] || null;
+    var out = state.run.outputs[stepId] || null;
+    var idx = state.workflow.steps.indexOf(step) + 1;
+    var r = (rec && rec.reasoning) || null;
+    var inputJson = rec && rec.input ? JSON.stringify(rec.input, null, 2) : '{\n  "안내:": "아직 실행하지 않아 입력 데이터가 없습니다."\n}';
+    var ctxStep = (state.run.ctx && state.run.ctx.steps && state.run.ctx.steps[stepId]) || null;
+    var outputJson = ctxStep ? JSON.stringify(ctxStep, null, 2) : '{\n  "안내:": "실행 후 이 단계의 출력이 여기에 표시됩니다."\n}';
+
+    var html = '<div class="backdrop"><div class="modal is-wide" role="dialog" aria-modal="true" aria-labelledby="insTitle">' +
+      '<div class="modal-head"><div><h2 id="insTitle">' + esc(idx + '. ' + step.title) + '</h2>' +
+      '<p class="micro">' + esc((P.TYPES[step.type] || {}).label || step.type) + ' · 변수 바인딩 <code class="mono">{{step' + idx + '.output}}</code> · <code class="mono">{{step' + idx + '.status}}</code></p></div>' +
+      '<button class="icon-btn" data-act="close-modal" aria-label="닫기">' + icon('x') + '</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="ins-tabs" role="tablist">' +
+      '<button class="doc-tab is-on" data-act="ins-tab" data-v="in">입력 데이터</button>' +
+      '<button class="doc-tab" data-act="ins-tab" data-v="out">출력 데이터</button>' +
+      '<button class="doc-tab" data-act="ins-tab" data-v="why">판단 근거</button>' +
+      '</div>' +
+      '<div class="ins-panel" data-panel="in"><pre class="ins-pre">' + esc(C.truncate(inputJson, 6000)) + '</pre></div>' +
+      '<div class="ins-panel is-hidden" data-panel="out"><pre class="ins-pre">' + esc(C.truncate(outputJson, 6000)) + '</pre>' +
+      (out ? '<div class="ins-out">' + esc(out.text) + '</div>' : '') +
+      ((rec && rec.attempts && rec.attempts.length) ? '<p class="micro">시도: ' + esc(rec.attempts.join(' · ')) + '</p>' : '') + '</div>' +
+      '<div class="ins-panel is-hidden" data-panel="why">' +
+      (r ? '<div class="reason-chose">' + icon('check-circle') + esc(r.chose || '') + '</div><ul class="reason-why">' +
+        (r.why || []).map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>' +
+        ((r.alternatives && r.alternatives.length) ? '<div class="reason-alt"><span class="micro">대안</span> ' +
+          r.alternatives.map(function (a) { return '<span class="tag">' + esc(a) + '</span>'; }).join(' ') + '</div>' : '')
+        : '<p class="micro">아직 실행 전입니다. 실행하면 왜 이 경로를 골랐는지 기록됩니다.</p>') +
+      '</div>' +
+      '</div>' +
+      '<div class="modal-foot"><span class="left micro">' + esc(step.when ? '조건: ' + step.when.field + ' ' + step.when.op + ' ' + step.when.value : '') + '</span>' +
+      '<button class="btn btn-ghost" data-act="close-modal">닫기</button></div>' +
+      '</div></div>';
+    renderModal(html);
+  }
+
+  /* ------------------------------------------------------- knowledge base */
+  function openKbModal() {
+    var stats = Relay.flow.kbStats();
+    var docs = Relay.flow.loadKb();
+    var html = '<div class="backdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="kbTitle">' +
+      '<div class="modal-head"><div><h2 id="kbTitle">지식베이스</h2>' +
+      '<p class="micro">사내 규정·단가표·양식을 올려 두면 실행할 때 관련 내용을 찾아 문서에 인용합니다.</p></div>' +
+      '<button class="icon-btn" data-act="close-modal" aria-label="닫기">' + icon('x') + '</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="kb-stats">문서 <b>' + stats.docs + '</b> · 조각 <b>' + stats.chunks + '</b> · <b>' + C.fmtNum(stats.chars) + '</b>자</div>' +
+      '<label class="drop drop-sm"><input type="file" id="kbFile" accept=".txt,.md,.csv,.xlsx" hidden multiple>' +
+      icon('plus') + '<span><strong>문서 추가</strong> (.txt · .md · .csv · .xlsx)</span></label>' +
+      '<ul class="kb-list">' + (docs.length ? docs.map(function (d) {
+        return '<li class="kb-item"><span class="file-ext">' + esc(d.ext) + '</span>' +
+          '<span class="kb-name">' + esc(d.name) + '<em>' + d.chunks.length + '조각 · ' + C.fmtNum(d.chars) + '자</em></span>' +
+          '<button class="file-x" data-act="kb-remove" data-v="' + esc(d.id) + '" aria-label="삭제">×</button></li>';
+      }).join('') : '<li class="micro" style="padding:8px 2px">아직 등록된 문서가 없습니다. 예: 「단가표.md」, 「보고서_양식.txt」</li>') + '</ul>' +
+      '<div class="field"><label for="kbQuery">검색 테스트</label>' +
+      '<div class="row-flex"><input id="kbQuery" type="text" placeholder="예: 납기 조건, 단가, 회신 기한">' +
+      '<button class="btn btn-ghost btn-sm" data-act="kb-search">검색</button></div>' +
+      '<p class="field-help">실행 시에는 지시문·파일명·제목으로 자동 검색해 상위 3조각을 인용합니다.</p></div>' +
+      '<div id="kbHits"></div>' +
+      '</div>' +
+      '<div class="modal-foot"><span class="left micro">문서는 이 브라우저에만 저장됩니다(최대 60만 자).</span>' +
+      '<button class="btn btn-primary" data-act="close-modal">닫기</button></div>' +
+      '</div></div>';
+    renderModal(html);
+    var input = $('#kbFile');
+    if (input) {
+      input.addEventListener('change', function () {
+        Array.prototype.forEach.call(input.files || [], function (f) {
+          var ext = (f.name.split('.').pop() || '').toLowerCase();
+          if (['txt', 'md', 'csv'].indexOf(ext) >= 0) {
+            var r = new FileReader();
+            r.onload = function () {
+              var res = Relay.flow.addKbDoc({ name: f.name, ext: ext, size: f.size, text: String(r.result || '') });
+              if (!res.ok) { toast(res.message, 'bad'); return; }
+              toast('지식베이스에 추가 — ' + f.name, 'ok');
+              renderContext();
+              openKbModal();
+            };
+            r.readAsText(f, 'utf-8');
+          } else if (ext === 'xlsx') {
+            var xr = new FileReader();
+            xr.onload = function () {
+              Relay.xlsxRead.readXlsx(xr.result).then(function (tables) {
+                var text = tables.map(function (t) { return '# ' + t.name + '\n' + Relay.xlsxRead.tableToTsv(t); }).join('\n\n');
+                var res = Relay.flow.addKbDoc({ name: f.name, ext: ext, size: f.size, text: text });
+                if (!res.ok) { toast(res.message, 'bad'); return; }
+                toast('지식베이스에 추가 — ' + f.name + ' (' + tables.length + '시트)', 'ok');
+                renderContext();
+                openKbModal();
+              }).catch(function (e) { toast('엑셀을 읽지 못했습니다: ' + e.message, 'bad'); });
+            };
+            xr.readAsArrayBuffer(f);
+          } else {
+            toast('지원하지 않는 형식입니다: .' + ext, 'bad');
+          }
+        });
+        input.value = '';
+      });
+    }
+  }
+
+  function runKbSearch() {
+    var q = ($('#kbQuery') || {}).value || '';
+    var box = $('#kbHits');
+    if (!box) return;
+    if (!q.trim()) { box.innerHTML = '<p class="micro">검색어를 입력하세요.</p>'; return; }
+    var hits = Relay.flow.kbSearch(q, 5);
+    box.innerHTML = hits.length
+      ? '<div class="kb-hits">' + hits.map(function (h) {
+        return '<div class="kb-hit"><div class="kb-hit-head">' + esc(h.doc) + (h.heading ? ' · ' + esc(h.heading) : '') +
+          '<span class="badge">' + h.score + '</span></div><p>' + esc(C.truncate(h.text, 180)) + '</p></div>';
+      }).join('') + '</div>'
+      : '<p class="micro">일치하는 조각이 없습니다. 다른 단어로 시도해 보세요.</p>';
+  }
+
+  /* ------------------------------------------------------------- brain */
+  function openBrainModal() {
+    var b = Relay.flow.getBrain();
+    var lim = Relay.flow.limitsOf(state.workflow);
+    var tones = ['정중', '간결', '격식', '친근'];
+    var html = '<div class="backdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="brTitle">' +
+      '<div class="modal-head"><div><h2 id="brTitle">Brain · 실행 설정</h2>' +
+      '<p class="micro">회사·부서·서명·문체는 모든 문서와 메일 초안에 자동으로 들어갑니다.</p></div>' +
+      '<button class="icon-btn" data-act="close-modal" aria-label="닫기">' + icon('x') + '</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="field-row">' +
+      '<div class="field"><label for="brCompany">회사·조직명</label><input id="brCompany" type="text" value="' + esc(b.company) + '" placeholder="예: 한울상사"></div>' +
+      '<div class="field"><label for="brDept">부서</label><input id="brDept" type="text" value="' + esc(b.department) + '" placeholder="예: 영업2팀"></div>' +
+      '</div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label for="brAuthor">작성자</label><input id="brAuthor" type="text" value="' + esc(b.author) + '"></div>' +
+      '<div class="field"><label for="brTone">문체</label><select id="brTone">' + tones.map(function (t) {
+        return '<option value="' + t + '"' + (b.tone === t ? ' selected' : '') + '>' + t + ' — ' + Relay.flow.toneHint(t) + '</option>';
+      }).join('') + '</select></div>' +
+      '</div>' +
+      '<div class="field"><label for="brSignature">서명</label><input id="brSignature" type="text" value="' + esc(b.signature) + '"></div>' +
+      '<div class="field"><label for="brChannel">기본 공유 채널</label><input id="brChannel" type="text" value="' + esc(b.channel) + '" placeholder="#업무-공유"></div>' +
+      '<div class="field"><label for="brNotes">기본 맥락 메모 (선택)</label><textarea id="brNotes" rows="3" placeholder="예: 거래처 회신은 2영업일 이내, 금액은 항상 원 단위로 표기">' + esc(b.notes) + '</textarea></div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label for="brMaxTasks">실행 상한 (태스크)</label><input id="brMaxTasks" type="number" min="1" max="200" value="' + lim.maxTasks + '"></div>' +
+      '<div class="field"><label for="brMaxRuntime">실행 시간 상한 (초)</label><input id="brMaxRuntime" type="number" min="10" max="1800" value="' + lim.maxRuntimeSec + '"></div>' +
+      '</div>' +
+      '<p class="kv-note">실행 상한은 무한 반복·과금 사고를 막습니다. 초과하면 실행이 즉시 멈추고 로그에 남습니다.</p>' +
+      '<div class="field" style="margin-top:12px"><label>미리보기</label><div class="brain-preview" id="brPreview">' + esc(brainPreview(b)) + '</div></div>' +
+      '</div>' +
+      '<div class="modal-foot"><button class="btn btn-ghost" data-act="close-modal">취소</button>' +
+      '<button class="btn btn-primary" data-act="brain-save">저장</button></div>' +
+      '</div></div>';
+    renderModal(html);
+    ['brCompany', 'brDept', 'brAuthor', 'brSignature', 'brTone'].forEach(function (id) {
+      var el = $('#' + id);
+      if (el) el.addEventListener('input', function () {
+        var pv = $('#brPreview');
+        if (pv) pv.textContent = brainPreview(readBrainModal());
+      });
+    });
+  }
+
+  function readBrainModal() {
+    function val(id) { var el = $('#' + id); return el ? el.value : ''; }
+    return {
+      company: val('brCompany').trim(),
+      department: val('brDept').trim(),
+      author: val('brAuthor').trim() || '박영준',
+      signature: val('brSignature').trim(),
+      tone: val('brTone') || '정중',
+      channel: val('brChannel').trim(),
+      notes: val('brNotes').trim()
+    };
+  }
+
+  function brainPreview(b) {
+    var sig = b.signature || (b.author + ' 드림');
+    return '안녕하세요. ' + (b.company ? b.company + ' ' : '') + (b.department ? b.department + ' ' : '') + b.author + '입니다.\n' +
+      '「주간 매출 보고」 결과를 공유드립니다.\n…\n감사합니다.\n' + sig;
+  }
+
+  function saveBrainModal() {
+    var b = readBrainModal();
+    Relay.flow.setBrain(b);
+    var mt = Number((($('#brMaxTasks') || {}).value) || 30);
+    var mr = Number((($('#brMaxRuntime') || {}).value) || 180);
+    state.workflow.limits = { maxTasks: Math.max(1, mt), maxRuntimeSec: Math.max(10, mr) };
+    saveWorkflow();
+    renderContext();
+    renderNodes();
+    renderYaml(true);
+    closeModal();
+    toast('Brain · 실행 설정을 저장했습니다.', 'ok');
+    log('info', 'Brain 저장 — ' + [b.company, b.department, b.author, b.tone].filter(Boolean).join(' · '));
+  }
+
+  /* -------------------------------------------------------------- email */
+  function emailParts() {
+    var r = state.doc.report;
+    if (!r || !r.email) return null;
+    return r.email;
+  }
+
+  function copyEmail() {
+    var e = emailParts();
+    if (!e) return;
+    var text = '제목: ' + e.subject + '\n\n' + e.body;
+    if (global.navigator && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast('메일 초안을 복사했습니다.', 'ok'); })
+        .catch(function () { toast('복사 권한이 없습니다. 본문을 직접 선택해 복사하세요.', 'bad'); });
+    } else {
+      toast('이 브라우저는 클립보드 API 를 지원하지 않습니다.', 'bad');
+    }
+  }
+
+  function openGmailCompose() {
+    var e = emailParts();
+    if (!e) return;
+    var url = 'https://mail.google.com/mail/?view=cm&fs=1' +
+      (e.to ? '&to=' + encodeURIComponent(e.to) : '') +
+      '&su=' + encodeURIComponent(e.subject) +
+      '&body=' + encodeURIComponent(C.truncate(e.body, 1800));
+    global.open(url, '_blank', 'noopener');
+    log('doc', 'Gmail 작성 창 열기 — ' + e.subject);
+  }
+
+  function openMailto() {
+    var e = emailParts();
+    if (!e) return;
+    global.location.href = 'mailto:' + encodeURIComponent(e.to || '') +
+      '?subject=' + encodeURIComponent(e.subject) +
+      '&body=' + encodeURIComponent(C.truncate(e.body, 1800));
+  }
+
+  function renderEmailPreview(r) {
+    var e = r.email;
+    if (!e) return '<div class="empty"><strong>메일 초안이 없습니다</strong><p>실행하면 문서와 함께 발송용 메일 초안이 만들어집니다.</p></div>';
+    return '<div class="mail">' +
+      '<div class="mail-head">' +
+      '<div class="mail-row"><b>받는 사람</b><span contenteditable="true" spellcheck="false" data-path="email.to">' + esc(e.to || '(받는 사람을 입력하세요)') + '</span></div>' +
+      '<div class="mail-row"><b>제목</b><span contenteditable="true" spellcheck="false" data-path="email.subject">' + esc(e.subject) + '</span></div>' +
+      '<div class="mail-row"><b>문체</b><span>' + esc(e.tone) + ' · 회신 기한 ' + esc(e.due) + '</span></div>' +
+      '</div>' +
+      '<pre class="mail-body" contenteditable="true" spellcheck="false" data-path="email.body">' + esc(e.body) + '</pre>' +
+      '<div class="mail-actions">' +
+      '<button class="btn btn-ghost btn-sm" data-act="email-copy">' + icon('doc') + '복사</button>' +
+      '<button class="btn btn-ghost btn-sm" data-act="email-gmail">Gmail 작성</button>' +
+      '<button class="btn btn-ghost btn-sm" data-act="email-mailto">메일 앱</button>' +
+      '</div>' +
+      '<p class="micro mail-note">자동 발송은 커넥터(Gmail·Outlook·네이버 브릿지) 단계에서 승인 카드를 거쳐 실행됩니다.</p>' +
+      '</div>';
+  }
+
   /* ----------------------------------------------------------- downloads */
   function downloadDoc(format) {
     var r = state.doc.report;
@@ -1511,6 +2133,9 @@
         C.download(base + '.xlsx', bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       } else if (f === 'pptx') {
         C.download(base + '.pptx', Relay.pptx.build(r), 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+      } else if (f === 'email') {
+        var em = r.email || { subject: r.title, body: '' };
+        C.download(base + '-메일초안.txt', '제목: ' + em.subject + '\n\n' + em.body, 'text/plain;charset=utf-8');
       } else if (f === 'minutes') {
         C.download(base + '-회의록.md', minutesMarkdown(r), 'text/markdown;charset=utf-8');
       } else {
@@ -1608,8 +2233,10 @@
     $('#view-flow').classList.toggle('is-hidden', tab !== 'flow');
     $('#view-yaml').classList.toggle('is-hidden', tab !== 'yaml');
     $('#view-log').classList.toggle('is-hidden', tab !== 'log');
+    $('#view-reason').classList.toggle('is-hidden', tab !== 'reason');
     if (tab === 'yaml') renderYaml(false);
     if (tab === 'log') renderLog();
+    if (tab === 'reason') renderReasoning();
   }
 
   function switchRightTab(tab) {
@@ -1725,6 +2352,66 @@
         }
         case 'conn-test': testConnectorDraft(); break;
         case 'conn-save': saveConnectorFromModal(v); break;
+        case 'trig': {
+          var t = state.workflow.trigger || (state.workflow.trigger = {});
+          t.type = v;
+          if (v === 'webhook' && !t.webhook) t.webhook = { path: '/hooks/relay-workflow', method: 'POST', sample: { order_id: 'A-1029', amount: 1250000 } };
+          if (v === 'cron' && !t.cron) t.cron = '0 9 * * 1';
+          saveWorkflow();
+          state.yamlDirty = false;
+          renderAll();
+          log('info', '트리거 변경 — ' + v);
+          break;
+        }
+        case 'wh-validate': {
+          var el2 = $('#whPayload');
+          var parsed = Relay.flow.parsePayload(el2 ? el2.value : '');
+          var box = $('#whResult');
+          if (parsed.ok) {
+            state.workflow.trigger.webhook.sample = parsed.value;
+            saveWorkflow();
+            state.yamlDirty = false;
+            if (box) box.innerHTML = '<span class="ok-text">JSON 정상 · 키 ' + Object.keys(parsed.value).length + '개</span>';
+            renderYaml(true);
+            toast('페이로드 JSON 정상입니다.', 'ok');
+          } else {
+            if (box) box.innerHTML = '<span class="bad-text">' + esc(parsed.message) + '</span>';
+            toast(parsed.message, 'bad');
+          }
+          break;
+        }
+        case 'tier': {
+          var tid = el.getAttribute('data-step');
+          var ts = state.workflow.steps.filter(function (x) { return x.id === tid; })[0];
+          if (!ts) break;
+          var cur = TIER_ORDER.indexOf(ts.tier || 'balanced');
+          ts.tier = TIER_ORDER[(cur + 1) % TIER_ORDER.length];
+          saveWorkflow();
+          renderNodes();
+          renderYaml(true);
+          toast('모델 티어: ' + Relay.flow.TIERS[ts.tier].label + ' — ' + Relay.flow.TIERS[ts.tier].desc);
+          break;
+        }
+        case 'inspect': openInspector(el.getAttribute('data-step')); break;
+        case 'ins-tab': {
+          $all('[data-act="ins-tab"]').forEach(function (b) { b.classList.toggle('is-on', b.getAttribute('data-v') === v); });
+          $all('[data-panel]').forEach(function (pn) { pn.classList.toggle('is-hidden', pn.getAttribute('data-panel') !== v); });
+          break;
+        }
+        case 'kb-open': openKbModal(); break;
+        case 'brain-open': openBrainModal(); break;
+        case 'kb-remove': {
+          Relay.flow.removeKbDoc(v);
+          renderContext();
+          openKbModal();
+          toast('문서를 지웠습니다.');
+          break;
+        }
+        case 'kb-search': runKbSearch(); break;
+        case 'brain-save': saveBrainModal(); break;
+        case 'email-copy': copyEmail(); break;
+        case 'email-gmail': openGmailCompose(); break;
+        case 'email-mailto': openMailto(); break;
         case 'step-ask': {
           var sid = el.getAttribute('data-step');
           var st = state.workflow.steps.filter(function (x) { return x.id === sid; })[0];
@@ -1804,6 +2491,37 @@
       });
     }
 
+    document.addEventListener('change', function (e) {
+      if (e.target.id === 'cronExpr') {
+        var val = String(e.target.value || '').trim();
+        if (!Relay.flow.cronValid(val)) {
+          toast('cron 형식이 올바르지 않습니다. 예: 0 9 * * 1', 'bad');
+          renderNodes();
+          return;
+        }
+        state.workflow.trigger.cron = val;
+        saveWorkflow();
+        state.yamlDirty = false;
+        renderNodes();
+        renderYaml(true);
+        log('info', '스케줄 변경 — ' + val + ' (' + Relay.flow.cronLabel(val) + ')');
+      }
+    });
+
+    document.addEventListener('input', function (e) {
+      if (e.target.id === 'whPayload') {
+        var parsed = Relay.flow.parsePayload(e.target.value);
+        var box = $('#whResult');
+        if (parsed.ok) {
+          state.workflow.trigger.webhook.sample = parsed.value;
+          state.yamlDirty = true;
+          if (box) box.innerHTML = '<span class="ok-text">JSON 정상 · 실행 시 {{payload.*}} 로 바인딩</span>';
+        } else if (box) {
+          box.innerHTML = '<span class="bad-text">' + esc(parsed.message) + '</span>';
+        }
+      }
+    });
+
     var prompt = $('#prompt');
     if (prompt) {
       prompt.addEventListener('keydown', function (e) {
@@ -1875,7 +2593,7 @@
       var report = Relay.engine.build(state.workflow.kind, ctx);
       state.doc.report = report;
       state.doc.edited = false;
-      state.doc.format = report.minutes ? 'minutes' : 'docx';
+      state.doc.format = preferFormat(['docx', 'xlsx', 'pptx', 'email'], report);
       renderDocToolbar();
       renderDocPreview();
       switchRightTab('doc');
@@ -1902,6 +2620,36 @@
       return true;
     },
     switchTab: switchTab,
-    switchRightTab: switchRightTab
+    switchRightTab: switchRightTab,
+    /* ── QA/자동화용 훅 ── */
+    refresh: function () { renderAll(); },
+    clearFiles: function () { state.attachments = []; renderFiles(); return true; },
+    setStepWhen: function (i, when, onFalse) {
+      var st = state.workflow.steps[i];
+      if (!st) return false;
+      st.when = when;
+      if (onFalse) st.onFalse = onFalse;
+      saveWorkflow(); renderAll(); return true;
+    },
+    setStep: function (i, patch) {
+      var st = state.workflow.steps[i];
+      if (!st) return false;
+      Object.assign(st, patch);
+      saveWorkflow(); renderAll(); return true;
+    },
+    setLimits: function (maxTasks, sec) {
+      state.workflow.limits = { maxTasks: maxTasks, maxRuntimeSec: sec || 180 };
+      saveWorkflow(); renderNodes(); return true;
+    },
+    addConnector: function (obj) {
+      state.connectors.push(obj);
+      saveConnectors(); renderConnectors(); return obj.id;
+    },
+    kbStats: function () { return Relay.flow.kbStats(); },
+    kbAdd: function (doc) { var r = Relay.flow.addKbDoc(doc); renderContext(); return r.ok; },
+    brainSet: function (b) { Relay.flow.setBrain(b); renderContext(); return true; },
+    report: function () { return state.doc.report; },
+    records: function () { return state.run.records; },
+    logs: function () { return state.run.logs.map(function (l) { return l.kind + ': ' + l.msg; }); }
   };
 })(window);

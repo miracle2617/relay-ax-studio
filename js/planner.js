@@ -51,16 +51,17 @@
             detail: '첨부 파일의 헤더·행·숫자 열을 실제로 파싱합니다. 파일이 없으면 수치를 만들지 않습니다.'
           }),
           step('ai', '지표 계산 · 인사이트', {
-            model: 'smart',
+            model: 'smart', tier: 'balanced',
             detail: '합계·평균·최대·성장률·상위 항목 비중을 계산해 문장으로 정리합니다.',
             prompt: '매출 합계와 성장률, 상위 항목 비중을 계산하고 3문장 요약을 만든다.'
           }),
           step('connector', '슬랙 채널 공유', {
             connector: 'slack', action: 'chat.postMessage', method: 'POST', ask: 'inherit', external: true,
             payload: { channel: '#영업-일일보고', text: '{{prev.output}}' },
-            detail: '채널·본문은 승인 카드에서 그대로 확인한 뒤 전송됩니다.'
+            retry: { attempts: 3, delay_ms: 300 }, fallback: 'skip',
+            detail: '채널·본문은 승인 카드에서 그대로 확인한 뒤 전송됩니다. 실패하면 3회까지 재시도하고, 그래도 안 되면 공유만 건너뜁니다.'
           }),
-          step('document', '주간 보고서 산출', { formats: ['xlsx', 'pptx', 'docx'], detail: 'Excel(수식 포함) · PPT(16:9) · Word 보고서를 동시에 만듭니다.' })
+          step('document', '주간 보고서 산출', { formats: ['xlsx', 'pptx', 'docx', 'email'], detail: 'Excel(대시보드+상세) · PPT(액션 타이틀) · Word · 메일 초안을 함께 만듭니다.' })
         ];
       }
     },
@@ -75,11 +76,11 @@
             detail: '메모·녹취 텍스트를 줄 단위로 읽어 발화 구조를 해석합니다.'
           }),
           step('ai', '안건 · 결정 · 액션 추출', {
-            model: 'smart',
+            model: 'smart', tier: 'fast',
             detail: '결정 문장과 담당자·기한이 붙은 할 일을 분리해 표로 만듭니다.',
             prompt: '참석자, 안건, 결정사항, 담당자별 Action Item(기한 포함)을 구조화한다.'
           }),
-          step('document', '회의록 문서 생성', { formats: ['docx', 'minutes'], detail: '회의록 서식 Word + Action Item Excel + Markdown/HTML 미리보기.' }),
+          step('document', '회의록 문서 생성', { formats: ['docx', 'minutes', 'email'], detail: '회의록 Word + Action Item Excel + Markdown/HTML + 참석자 공유 메일 초안.' }),
           step('connector', '슬랙 공유', {
             connector: 'slack', action: 'chat.postMessage', method: 'POST', ask: 'inherit', external: true,
             payload: { channel: '#회의-공유', text: '{{prev.output}}' }
@@ -105,9 +106,10 @@
           step('connector', '답장 발송', {
             connector: 'gmail', action: 'messages.send', method: 'POST', ask: 'inherit', external: true,
             payload: { to: '{{reply.to}}', subject: '{{reply.subject}}', body: '{{reply.body}}' },
-            detail: '수신자·제목·본문 전체가 승인 카드에 표시됩니다. 허락 전에는 전송되지 않습니다.'
+            retry: { attempts: 2, delay_ms: 500 }, fallback: 'draft',
+            detail: '수신자·제목·본문 전체가 승인 카드에 표시됩니다. 전송이 실패하면 초안만 남기고 멈춥니다.'
           }),
-          step('document', '분류 결과표', { formats: ['xlsx', 'docx'], detail: '분류표 Excel + 답장 초안 모음 Word.' })
+          step('document', '분류 결과표', { formats: ['xlsx', 'docx', 'email'], detail: '분류표 Excel + 답장 초안 Word + 담당자 보고 메일 초안.' })
         ];
       }
     },
@@ -122,7 +124,7 @@
             connector: 'github', action: 'issues.list', method: 'GET'
           }),
           step('ai', '정리 · 요약', { model: 'smart', detail: '응답 필드를 표준 열로 정리하고 변화·특이점을 요약합니다.' }),
-          step('document', '조회 결과 문서', { formats: ['xlsx', 'docx'], detail: '원본 표 Excel + 요약 Word.' })
+          step('document', '조회 결과 문서', { formats: ['xlsx', 'docx', 'email'], detail: '원본 표 Excel + 요약 Word + 공유 메일 초안.' })
         ];
       }
     },
@@ -133,14 +135,17 @@
       build: function () {
         return [
           step('extract', '견적 데이터 읽기', { source: 'attachment', formats: ['csv', 'xlsx'], detail: '거래처·단가·수량·납기 열을 읽습니다.' }),
-          step('ai', '비교 · 추천', { model: 'smart', detail: '총액 기준 비교와 납기·조건을 함께 반영해 추천안을 만듭니다.' }),
-          step('gate', '팀장 승인', { detail: '추천안과 금액 차이를 승인 카드에서 확인해야 다음 단계가 진행됩니다.', ask: 'ask' }),
+          step('ai', '비교 · 추천', { model: 'smart', tier: 'deep', detail: '총액 기준 비교와 납기·조건을 함께 반영해 추천안을 만듭니다.' }),
+          step('gate', '팀장 승인', {
+            detail: '견적 격차가 5% 이상이면 승인 카드가 뜹니다. 5% 미만이면 자동으로 진행합니다.',
+            ask: 'ask', when: { field: 'metrics.spread', op: '>=', value: 0.05 }, onFalse: 'skip'
+          }),
           step('connector', '발주 메일 발송', {
             connector: 'outlook', action: 'sendMail', method: 'POST', ask: 'auto', external: true,
             payload: { to: '{{vendor.email}}', subject: '발주 요청', body: '{{document.summary}}' },
             detail: '승인 게이트를 통과한 뒤에만 전송됩니다.'
           }),
-          step('document', '비교표 · 발주서', { formats: ['xlsx', 'docx'], detail: '비교표 Excel + 발주서 Word.' })
+          step('document', '비교표 · 발주서', { formats: ['xlsx', 'docx', 'email'], detail: '비교표 Excel + 발주서 Word + 거래처 발주 메일 초안.' })
         ];
       }
     },
@@ -154,7 +159,10 @@
           step('ai', '부족 판정 · 발주량', { model: 'smart', detail: '안전재고 대비 부족분과 리드타임을 반영한 발주 수량을 계산합니다.' }),
           step('connector', '팀즈 채널 알림', {
             connector: 'teams', action: 'webhook.post', method: 'POST', ask: 'inherit', external: true,
-            payload: { text: '{{prev.output}}' }
+            payload: { text: '{{prev.output}}' },
+            when: { field: 'metrics.shortage', op: '>', value: 0 }, onFalse: 'skip',
+            retry: { attempts: 2, delay_ms: 300 },
+            detail: '안전재고 미달 품목이 1개 이상일 때만 알립니다. 없으면 이 단계는 건너뜁니다.'
           }),
           step('document', '발주 후보표', { formats: ['xlsx', 'docx'], detail: '품목별 발주 후보 Excel + 사유 Word.' })
         ];
@@ -185,7 +193,7 @@
         return [
           step('extract', '업무 메모 읽기', { source: 'attachment', formats: ['txt', 'md', 'csv'], detail: '이번 주 업무 메모를 읽습니다.' }),
           step('ai', '보고서 구조화', { model: 'smart', detail: '진행·완료·이슈·다음 주 계획으로 재구성합니다.' }),
-          step('document', '주간 보고서', { formats: ['docx', 'pptx'], detail: 'Word 보고서 + 요약 PPT.' }),
+          step('document', '주간 보고서', { formats: ['docx', 'pptx', 'email'], detail: 'Word 보고서 + 요약 PPT + 공유 메일 초안.' }),
           step('connector', '슬랙 공유', {
             connector: 'slack', action: 'chat.postMessage', method: 'POST', ask: 'inherit', external: true,
             payload: { channel: '#주간-보고', text: '{{prev.output}}' }

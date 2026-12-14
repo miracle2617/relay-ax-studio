@@ -52,7 +52,7 @@ def main():
         time.sleep(1.2)
         out['files'] = pg.evaluate("() => [...document.querySelectorAll('.file-name')].map(e=>e.textContent)")
         out['attach_log'] = pg.evaluate("() => (RELAY_APP.state.run.logs.slice(-1)[0]||{}).msg || ''")
-        rep = pg.evaluate("() => { const r = RELAY_APP.buildAll(); return {kpis: r.kpis, sections: r.sections.map(s=>({h:s.heading, rows:(s.table?s.table.rows.length:0)})), sheets: r.sheets.map(s=>[s.name, s.rows.length]), lead: r.lead}; }")
+        rep = pg.evaluate("() => { const r = RELAY_APP.buildAll(); return {kpis: r.kpis, sections: r.sections.map(s=>({h:s.heading, rows:(s.table?s.table.rows.length:0)})), sheets: r.sheets.map(s => [s.name, (s.rows ? s.rows.length : (s.blocks||[]).reduce((a,b)=>a+(b.rows?b.rows.length:0),0))]), lead: r.lead}; }")
         out['kpis'] = rep['kpis']
         out['sections'] = rep['sections']
         out['sheets'] = rep['sheets']

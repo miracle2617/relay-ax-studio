@@ -116,6 +116,23 @@
       <ul class="files" id="files"></ul>
     </section>
 
+    <section class="panel">
+      <div class="panel-head">
+        <span class="kicker">컨텍스트</span>
+        <span class="count" id="kbCount">0</span>
+      </div>
+      <button class="ctx-row" data-act="brain-open">
+        <span class="ctx-ico" aria-hidden="true"><svg class="ico"><use href="#i-ai"></use></svg></span>
+        <span class="ctx-main"><strong>Brain</strong><em id="brainSummary">회사 · 부서 · 서명 · 문체</em></span>
+        <span class="ctx-go" aria-hidden="true">›</span>
+      </button>
+      <button class="ctx-row" data-act="kb-open">
+        <span class="ctx-ico" aria-hidden="true"><svg class="ico"><use href="#i-note"></use></svg></span>
+        <span class="ctx-main"><strong>지식베이스</strong><em id="kbSummary">사내 규정 · 단가표를 등록</em></span>
+        <span class="ctx-go" aria-hidden="true">›</span>
+      </button>
+    </section>
+
     <section class="panel panel-perm">
       <div class="panel-head">
         <span class="kicker">실행 권한</span>
@@ -135,6 +152,7 @@
       <div class="tabs" role="tablist">
         <button class="tab is-on" data-act="tab" data-v="flow" role="tab">워크플로우<span class="tab-count" id="tabFlowCount">5</span></button>
         <button class="tab" data-act="tab" data-v="yaml" role="tab">relay.yaml</button>
+        <button class="tab" data-act="tab" data-v="reason" role="tab">판단 근거<span class="tab-count" id="tabReasonCount">0</span></button>
         <button class="tab" data-act="tab" data-v="log" role="tab">실행 로그<span class="tab-count" id="tabLogCount">0</span></button>
       </div>
       <div class="wf-meta" id="wfMeta"></div>
@@ -158,6 +176,10 @@
         </div>
         <textarea id="yamlEditor" class="yaml-editor" spellcheck="false" aria-label="relay.yaml 편집기"></textarea>
         <div class="yaml-error is-hidden" id="yamlError"></div>
+      </div>
+
+      <div class="view is-hidden" id="view-reason">
+        <div class="reason-wrap" id="reasonList"></div>
       </div>
 
       <div class="view is-hidden" id="view-log">
@@ -235,6 +257,7 @@
 <script src="js/xlsx.js" defer></script>
 <script src="js/xlsx-read.js" defer></script>
 <script src="js/pptx.js" defer></script>
+<script src="js/flow.js" defer></script>
 <script src="js/connectors.js" defer></script>
 <script src="js/planner.js" defer></script>
 <script src="js/manifest.js" defer></script>

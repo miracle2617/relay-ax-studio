@@ -60,6 +60,7 @@ def main():
         page.wait_for_selector('.node')
 
         for kind in KINDS:
+            page.evaluate('() => RELAY_APP.clearFiles()')
             page.click(f'[data-act="use-template"][data-v="{kind}"]')
             time.sleep(0.15)
             page.click('[data-act="sample-data"]')
@@ -75,6 +76,13 @@ def main():
                     written.append((path, data['size'], kind, len(report.get('sections', []))))
                 except Exception as e:
                     errors.append(f'{kind}.{fmt}: {e}')
+            try:
+                mail = page.evaluate("() => (RELAY_APP.report().email || null)")
+                if mail:
+                    with open(os.path.join(OUT, f'{kind}-email.txt'), 'w', encoding='utf-8') as f:
+                        f.write('제목: ' + mail['subject'] + '\n\n' + mail['body'])
+            except Exception as e:
+                errors.append(f'{kind}.email: {e}')
             if kind == 'minutes':
                 for fmt, ext in (('md', 'md'), ('html', 'html')):
                     data = page.evaluate(f'() => RELAY_APP.exportBase64("{fmt}")')
@@ -96,6 +104,26 @@ def main():
                 p2 = os.path.join(OUT, 'edited-sales.docx')
                 d.save_as(p2)
                 written.append((p2, os.path.getsize(p2), 'sales-edited', 0))
+
+        # Word 실물을 mammoth 로 HTML 렌더해 눈으로 확인할 수 있게 남긴다
+        try:
+            import mammoth as _mammoth
+            src = os.path.join(OUT, 'sales.docx')
+            if os.path.exists(src):
+                with open(src, 'rb') as fh:
+                    body = _mammoth.convert_to_html(fh).value
+                html = ('<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">'
+                        '<style>body{font-family:"Noto Sans CJK KR",sans-serif;max-width:900px;margin:24px auto;padding:0 20px;'
+                        'color:#14181D;line-height:1.6;font-size:13px}h1{font-size:22px}table{border-collapse:collapse;width:100%;margin:10px 0;font-size:12px}'
+                        'td,th{border-bottom:1px solid #E2E6EA;padding:5px 7px;text-align:left}'
+                        'strong{color:#14181D}</style></head><body>' + body + '</body></html>')
+                path = os.path.join(ROOT, 'tests', 'out', 'sales.docx.html')
+                with open(path, 'w', encoding='utf-8') as fh:
+                    fh.write(html)
+                page.goto(f'http://127.0.0.1:{PORT}/tests/out/sales.docx.html', wait_until='networkidle')
+                page.screenshot(path=os.path.join(ROOT, 'tests', 'out', '29-docx-render.png'), full_page=True)
+        except Exception as e:
+            errors.append(f'mammoth render: {e}')
 
         browser.close()
     httpd.shutdown()

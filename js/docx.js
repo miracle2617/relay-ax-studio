@@ -171,7 +171,7 @@
       '<w:tc><w:tcPr><w:tcW w:w="9638" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="' + DARK + '"/>' +
       '<w:tcMar><w:top w:w="420" w:type="dxa"/><w:left w:w="360" w:type="dxa"/><w:bottom w:w="420" w:type="dxa"/><w:right w:w="360" w:type="dxa"/></w:tcMar>' +
       '<w:vAlign w:val="center"/></w:tcPr>' +
-      para('RELAY AX STUDIO · ' + typeLabel, { size: 8, color: 'B9C4C0', bold: true, spacing: 30, after: 120, font: 'Consolas' }) +
+      para((report.company ? report.company + ' · ' : 'RELAY AX STUDIO · ') + typeLabel, { size: 8, color: 'B9C4C0', bold: true, spacing: 30, after: 120, font: 'Consolas' }) +
       para(report.title || '업무 보고서', { size: 22, color: 'FFFFFF', bold: true, after: 80, line: 1.2 }) +
       para(report.subtitle || '', { size: 10.5, color: 'CBD3D0', after: 0, line: 1.3 }) +
       '</w:tc></w:tr></w:tbl>');
@@ -179,14 +179,32 @@
     /* 문서 정보 */
     var meta = report.meta || {};
     var metaRows = [['작성', meta.author || report.author || '박영준', '일자', date],
-      ['부서', meta.department || '—', '문서번호', meta.docNo || 'RELAY-' + C.fmtDate(new Date()).replace(/-/g, '') + '-01'],
+      ['부서', meta.department || '전사', '문서번호', meta.docNo || 'RELAY-' + C.fmtDate(new Date()).replace(/-/g, '') + '-01'],
       ['배포', meta.distribute || '내부', '버전', meta.version || 'v1.0']];
+    if (report.company) metaRows.splice(1, 0, ['회사', report.company, '문체', report.tone || '정중']);
     b.push(para('', { after: 60 }));
     b.push(table(metaRows, {
       width: 9638, header: false, borders: false, size: 9,
       weights: [1.1, 3.2, 1.1, 3.2],
       aligns: ['left', 'left', 'left', 'left'], headSize: 8.5
     }));
+
+    /* 핵심 요약 콜아웃 */
+    if (report.lead) {
+      b.push('<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/>' +
+        '<w:tblBorders><w:top w:val="nil"/><w:left w:val="single" w:sz="18" w:space="0" w:color="' + ACCENT + '"/>' +
+        '<w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders>' +
+        '<w:tblLayout w:type="fixed"/></w:tblPr>' +
+        '<w:tblGrid><w:gridCol w:w="9638"/></w:tblGrid>' +
+        '<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="9638" w:type="dxa"/>' +
+        '<w:shd w:val="clear" w:color="auto" w:fill="' + ACCENT_SOFT + '"/>' +
+        '<w:tcMar><w:top w:w="220" w:type="dxa"/><w:left w:w="240" w:type="dxa"/><w:bottom w:w="220" w:type="dxa"/><w:right w:w="200" w:type="dxa"/></w:tcMar>' +
+        '<w:vAlign w:val="center"/></w:tcPr>' +
+        para('요약', { size: 8, bold: true, color: ACCENT, spacing: 30, after: 40 }) +
+        para(report.lead, { size: 10, color: '232A31', after: 0, line: 1.4 }) +
+        '</w:tc></w:tr></w:tbl>' +
+        '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
+    }
 
     /* KPI */
     if (report.kpis && report.kpis.length) {
@@ -254,7 +272,7 @@
         b.push(para('· ' + s, { size: 8, color: MUTED, after: 20 }));
       });
     }
-    b.push(para('이 문서는 RELAY AX STUDIO 가 작성한 초안이며, 외부 발송 전 담당자의 검토를 거칩니다.', {
+    b.push(para(report.footer || '이 문서는 RELAY AX STUDIO 가 작성한 초안이며, 외부 발송 전 담당자의 검토를 거칩니다.', {
       size: 7.5, color: '98A1AA', before: 160, after: 0
     }));
 
