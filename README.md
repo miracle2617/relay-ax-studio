@@ -169,7 +169,7 @@ python3 tests/qa_ooxml.py
 python3 tests/qa_open.py
 ```
 
-결과 요약(2026-12-15 기준):
+결과 요약(2026-12-15 · 로컬 `127.0.0.1` 과 **라이브 GitHub Pages** 양쪽에서 동일 스크립트로 확인):
 
 | 항목 | 결과 |
 | --- | --- |
@@ -178,12 +178,20 @@ python3 tests/qa_open.py
 | 승인 카드 | 허락 · 이 세션 동안 허락 · 거절 3버튼 동작 |
 | `relay.yaml` 양방향 | 적용 반영 O, 잘못된 YAML 차단 O |
 | XSS 주입 | `<img onerror>` 실행 안 됨, 텍스트로 이스케이프 |
-| 커넥터 실HTTP | `GET https://api.github.com/rate_limit` → **HTTP 200 (157ms)** |
+| 커넥터 실HTTP | `GET https://api.github.com/rate_limit` → **HTTP 200** (로컬 109~157ms · 라이브 109ms) |
 | Live AI 오류 표면화 | 가짜 키 → `HTTP 401 · Incorrect API key` + 힌트 |
 | OOXML 스키마 | **25개 파일(8 템플릿 × 3 형식 + 편집본) · 위반 0건** |
 | 문서 교차 열기 | python-docx/pptx/openpyxl/mammoth 전부 OK (Excel 수식 5개/시트 확인) |
 
-스크린샷: `tests/out/*.png` (데스크톱 14장 · 모바일 4장)
+라이브 URL 검증 결과도 동일하게 **콘솔 오류 0건 · 가로 스크롤 없음(1440/390) · 산출물 생성/편집/다운로드 정상** 입니다.
+
+![데스크톱 실행 완료](tests/out/03-desktop-done.png)
+
+![승인 카드](tests/out/02-desktop-approval.png)
+
+![모바일](tests/out/16-mobile-flow.png)
+
+스크린샷: `tests/out/*.png` (데스크톱 15장 · 모바일 4장)
 실물 샘플 문서: `tests/out/docs/` — 예) [sales.xlsx](tests/out/docs/sales.xlsx) · [sales.docx](tests/out/docs/sales.docx) · [sales.pptx](tests/out/docs/sales.pptx)
 
 ---
